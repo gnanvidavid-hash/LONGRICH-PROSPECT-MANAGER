@@ -38,6 +38,26 @@ jobs:
       - name: Configurer Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Préparer app/google-services.json
+        env:
+          GOOGLE_SERVICES_B64: ${{ secrets.LONGRICH_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_B64" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_B64" | grep -q '"project_info"'; then
+              printf '%s' "$GOOGLE_SERVICES_B64" > app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_B64" | tr -d '[:space:]' | base64 -d > app/google-services.json
+            fi
+            python3 -m json.tool app/google-services.json > /dev/null
+            echo "app/google-services.json restauré depuis LONGRICH_GOOGLE_SERVICES_JSON_BASE64."
+          elif [ -s app/google-services.json ]; then
+            python3 -m json.tool app/google-services.json > /dev/null
+            echo "app/google-services.json déjà présent dans le dépôt."
+          else
+            echo "::error::app/google-services.json est absent et le secret LONGRICH_GOOGLE_SERVICES_JSON_BASE64 n'est pas configuré dans GitHub Actions."
+            exit 1
+          fi
+
       - name: Préparer debug.keystore et gradlew
         run: |
           if [ ! -s debug.keystore ] && [ -s debug.keystore.base64 ]; then

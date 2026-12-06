@@ -13,10 +13,11 @@ Google AI Studio ne crée pas directement de dépôt sur votre compte GitHub via
 
 Le workflow `.github/workflows/android-ci.yml` compile automatiquement l'application à chaque `push` sur `main` ou `master` :
 
-1. Sur votre dépôt GitHub, ouvrez l'onglet **Actions**.
-2. Cliquez sur la dernière exécution **Build Android APK & Webhook**.
-3. Dans la section **Artifacts**, téléchargez **ProspectManager-debug-apk** (`app-debug.apk`).
-4. *(Optionnel)* Si vous créez un tag de version (ex. `git tag v1.0.0 && git push origin v1.0.0`), l'APK est automatiquement publié dans l'onglet **Releases** de GitHub.
+1. Si `app/google-services.json` n'est pas poussé sur GitHub, ajoutez le secret **`LONGRICH_GOOGLE_SERVICES_JSON_BASE64`** dans **Settings → Secrets and variables → Actions** avec le contenu encodé en Base64 de `app/google-services.json` (pour activer Prospect Manager AI dans l'APK compilé).
+2. Sur votre dépôt GitHub, ouvrez l'onglet **Actions**.
+3. Cliquez sur la dernière exécution **Build Android APK & Webhook**.
+4. Dans la section **Artifacts**, téléchargez **ProspectManager-debug-apk** (`app-debug.apk`).
+5. *(Optionnel)* Si vous créez un tag de version (ex. `git tag v1.0.0 && git push origin v1.0.0`), l'APK est automatiquement publié dans l'onglet **Releases** de GitHub.
 
 Vous pouvez aussi générer directement l'APK/AAB depuis le menu de Google AI Studio.
 
