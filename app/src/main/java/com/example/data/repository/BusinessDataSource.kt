@@ -1,0 +1,66 @@
+package com.example.data.repository
+
+import com.example.model.ActivityLog
+import com.example.model.AppSettings
+import com.example.model.BackupSnapshot
+import com.example.model.FollowUp
+import com.example.model.Member
+import com.example.model.MembershipPack
+import com.example.model.MessageTemplate
+import com.example.model.Product
+import com.example.model.Sale
+import com.example.model.Withdrawal
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Storage abstraction layer allowing the local Room/DataStore implementation
+ * to be swapped or synced with a remote backend (e.g. Supabase) later.
+ */
+interface BusinessDataSource {
+  val hasPassword: Flow<Boolean>
+  val settings: Flow<AppSettings>
+  val countries: Flow<List<String>>
+  val packs: Flow<List<MembershipPack>>
+  val categories: Flow<List<String>>
+  val templates: Flow<List<MessageTemplate>>
+  val members: Flow<List<Member>>
+  val products: Flow<List<Product>>
+  val sales: Flow<List<Sale>>
+  val withdrawals: Flow<List<Withdrawal>>
+  val followUps: Flow<List<FollowUp>>
+  val activityLogs: Flow<List<ActivityLog>>
+
+  suspend fun createOwnerPassword(password: String)
+  suspend fun verifyOwnerPassword(password: String): Boolean
+  suspend fun changeOwnerPassword(currentPassword: String, newPassword: String): Boolean
+
+  suspend fun updateSettings(settings: AppSettings, logMessage: String? = null)
+  suspend fun updateCountries(countries: List<String>)
+  suspend fun updatePacks(packs: List<MembershipPack>)
+  suspend fun updateCategories(categories: List<String>)
+  suspend fun updateTemplates(templates: List<MessageTemplate>)
+
+  suspend fun upsertMember(member: Member): Long
+  suspend fun deleteMember(memberId: Long)
+
+  suspend fun upsertProduct(product: Product): Long
+  suspend fun deleteProduct(productId: Long)
+
+  suspend fun saveSale(sale: Sale): Long
+  suspend fun confirmSale(saleId: Long): Result<Sale>
+  suspend fun cancelSale(saleId: Long): Result<Sale>
+  suspend fun deleteSale(saleId: Long)
+
+  suspend fun requestWithdrawal(amount: Long, note: String): Result<Withdrawal>
+
+  suspend fun upsertFollowUp(followUp: FollowUp): Long
+  suspend fun markFollowUpDone(followUpId: Long)
+  suspend fun deleteFollowUp(followUpId: Long)
+
+  suspend fun exportBackupJson(): String
+  suspend fun importBackupJson(rawJson: String): Result<Unit>
+  suspend fun exportMembersCsv(): String
+  suspend fun exportSalesCsv(): String
+  suspend fun exportCommissionsCsv(): String
+  suspend fun resetAllData()
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Longrich Pro",
+  "description": "Outil privé hors-ligne pour gérer votre business MLM Longrich : filleuls, ventes, commissions, relances WhatsApp et sauvegardes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
