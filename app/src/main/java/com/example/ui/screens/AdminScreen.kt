@@ -93,6 +93,7 @@ fun AdminScreen(
   onSaveCategories: (List<String>) -> Unit,
   onSaveTemplates: (List<MessageTemplate>) -> Unit,
   onChangePassword: (String, String, String) -> Unit,
+  onChangePin: (String, String, String) -> Unit,
   onExportBackupJson: suspend () -> String,
   onImportBackupJson: (String) -> Unit,
   onExportMembersCsv: suspend () -> String,
@@ -158,6 +159,7 @@ fun AdminScreen(
         AdminJournalAndSecurityTab(
           uiState = uiState,
           onChangePassword = onChangePassword,
+          onChangePin = onChangePin,
         )
     }
   }
@@ -897,10 +899,15 @@ private fun AdminDataTab(
 private fun AdminJournalAndSecurityTab(
   uiState: MainUiState,
   onChangePassword: (String, String, String) -> Unit,
+  onChangePin: (String, String, String) -> Unit,
 ) {
   var currentPass by remember { mutableStateOf("") }
   var newPass by remember { mutableStateOf("") }
   var confirmPass by remember { mutableStateOf("") }
+
+  var pinCurrentPass by remember { mutableStateOf("") }
+  var newPin by remember { mutableStateOf("") }
+  var confirmNewPin by remember { mutableStateOf("") }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
@@ -917,7 +924,62 @@ private fun AdminJournalAndSecurityTab(
           modifier = Modifier.fillMaxWidth().padding(14.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Text("Changer le mot de passe", style = MaterialTheme.typography.titleMedium)
+          Text("Changer le code PIN (5 chiffres)", style = MaterialTheme.typography.titleMedium)
+          PasswordField(
+            value = pinCurrentPass,
+            onValueChange = { pinCurrentPass = it },
+            label = "Mot de passe du compte",
+            fieldTestTag = "change_pin_current_pass",
+            toggleTestTag = "change_pin_current_pass_toggle",
+            imeAction = ImeAction.Next,
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            OutlinedTextField(
+              value = newPin,
+              onValueChange = { newPin = it.filter { ch -> ch.isDigit() }.take(5) },
+              label = { Text("Nouveau PIN (5 chiffres)") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+              singleLine = true,
+              modifier = Modifier.weight(1f).testTag("change_pin_new"),
+            )
+            OutlinedTextField(
+              value = confirmNewPin,
+              onValueChange = { confirmNewPin = it.filter { ch -> ch.isDigit() }.take(5) },
+              label = { Text("Confirmer PIN") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+              singleLine = true,
+              modifier = Modifier.weight(1f).testTag("change_pin_confirm"),
+            )
+          }
+          Button(
+            onClick = {
+              onChangePin(pinCurrentPass, newPin, confirmNewPin)
+              pinCurrentPass = ""
+              newPin = ""
+              confirmNewPin = ""
+            },
+            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
+          ) {
+            Text("Mettre à jour le code PIN")
+          }
+        }
+      }
+    }
+
+    item {
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(14.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Text("Changer le mot de passe du compte", style = MaterialTheme.typography.titleMedium)
           PasswordField(
             value = currentPass,
             onValueChange = { currentPass = it },

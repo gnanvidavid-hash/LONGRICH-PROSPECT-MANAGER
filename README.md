@@ -1,4 +1,4 @@
-# Longrich Pro (Android)
+# Prospect Manager (Android)
 
 Application Android privée, hors ligne et en français pour gérer un business Longrich : filleuls & prospects, ventes avec confirmation manuelle des commissions/cashback, portefeuille et retraits, relances WhatsApp et administration protégée par mot de passe.
 
@@ -15,7 +15,7 @@ Le workflow `.github/workflows/android-ci.yml` compile automatiquement l'applica
 
 1. Sur votre dépôt GitHub, ouvrez l'onglet **Actions**.
 2. Cliquez sur la dernière exécution **Build Android APK & Webhook**.
-3. Dans la section **Artifacts**, téléchargez **LongrichPro-debug-apk** (`app-debug.apk`).
+3. Dans la section **Artifacts**, téléchargez **ProspectManager-debug-apk** (`app-debug.apk`).
 4. *(Optionnel)* Si vous créez un tag de version (ex. `git tag v1.0.0 && git push origin v1.0.0`), l'APK est automatiquement publié dans l'onglet **Releases** de GitHub.
 
 Vous pouvez aussi générer directement l'APK/AAB depuis le menu de Google AI Studio.

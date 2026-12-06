@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,6 +82,7 @@ import com.example.util.Formatters
 fun FollowUpsScreen(
   uiState: MainUiState,
   onSaveFollowUp: (FollowUp) -> Unit,
+  onProposeInactiveFollowUp: (Member) -> Unit,
   onMarkDone: (Long) -> Unit,
   onDeleteFollowUp: (Long) -> Unit,
 ) {
@@ -160,6 +162,46 @@ fun FollowUpsScreen(
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
               )
+            }
+          }
+        }
+
+        if (uiState.inactiveProspects.isNotEmpty()) {
+          val nextInactive = uiState.inactiveProspects.first()
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = StatusWarning.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.4f)),
+            modifier = Modifier.fillMaxWidth().testTag("followups_inactive_card"),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.PersonSearch,
+                contentDescription = null,
+                tint = StatusWarning,
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "${uiState.inactiveProspects.size} prospect(s) inactif(s) (7j+)",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  text = "Prochain : ${nextInactive.name} (${nextInactive.interestType.label})",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              OutlinedButton(
+                onClick = { onProposeInactiveFollowUp(nextInactive) },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("propose_inactive_followup_btn"),
+              ) {
+                Text("Relancer")
+              }
             }
           }
         }

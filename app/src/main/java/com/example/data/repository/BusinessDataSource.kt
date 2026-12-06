@@ -3,6 +3,7 @@ package com.example.data.repository
 import com.example.model.ActivityLog
 import com.example.model.AppSettings
 import com.example.model.BackupSnapshot
+import com.example.model.Client
 import com.example.model.FollowUp
 import com.example.model.Member
 import com.example.model.MembershipPack
@@ -18,21 +19,40 @@ import kotlinx.coroutines.flow.Flow
  */
 interface BusinessDataSource {
   val hasPassword: Flow<Boolean>
+  val hasPin: Flow<Boolean>
   val settings: Flow<AppSettings>
   val countries: Flow<List<String>>
   val packs: Flow<List<MembershipPack>>
   val categories: Flow<List<String>>
   val templates: Flow<List<MessageTemplate>>
   val members: Flow<List<Member>>
+  val clients: Flow<List<Client>>
   val products: Flow<List<Product>>
   val sales: Flow<List<Sale>>
   val withdrawals: Flow<List<Withdrawal>>
   val followUps: Flow<List<FollowUp>>
   val activityLogs: Flow<List<ActivityLog>>
 
-  suspend fun createOwnerPassword(password: String)
+  suspend fun createAccount(
+    country: String,
+    lastName: String,
+    firstName: String,
+    password: String,
+    pin: String,
+  )
+  suspend fun setPin(pin: String)
   suspend fun verifyOwnerPassword(password: String): Boolean
+  suspend fun verifyPin(pin: String): Boolean
+  fun verifyAdminAccessCode(code: String): Boolean
   suspend fun changeOwnerPassword(currentPassword: String, newPassword: String): Boolean
+  suspend fun resetForgottenPassword(
+    lastName: String,
+    firstName: String,
+    country: String,
+    pin: String,
+    newPassword: String,
+  ): Result<Unit>
+  suspend fun changePin(currentPassword: String, newPin: String): Boolean
 
   suspend fun updateSettings(settings: AppSettings, logMessage: String? = null)
   suspend fun updateCountries(countries: List<String>)
@@ -43,11 +63,15 @@ interface BusinessDataSource {
   suspend fun upsertMember(member: Member): Long
   suspend fun deleteMember(memberId: Long)
 
+  suspend fun upsertClient(client: Client): Long
+  suspend fun deleteClient(clientId: Long)
+
   suspend fun upsertProduct(product: Product): Long
   suspend fun deleteProduct(productId: Long)
 
   suspend fun saveSale(sale: Sale): Long
   suspend fun confirmSale(saleId: Long): Result<Sale>
+  suspend fun markSaleDelivered(saleId: Long): Result<Sale>
   suspend fun cancelSale(saleId: Long): Result<Sale>
   suspend fun deleteSale(saleId: Long)
 

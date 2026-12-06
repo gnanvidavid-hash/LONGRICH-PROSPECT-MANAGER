@@ -20,10 +20,40 @@ interface MemberDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertAll(entities: List<MemberEntity>)
 
+  @Query("SELECT * FROM members WHERE id = :id LIMIT 1")
+  suspend fun getById(id: Long): MemberEntity?
+
   @Query("DELETE FROM members WHERE id = :id")
   suspend fun deleteById(id: Long)
 
   @Query("DELETE FROM members")
+  suspend fun deleteAll()
+}
+
+@Dao
+interface ClientDao {
+  @Query("SELECT * FROM clients ORDER BY createdAt DESC, id DESC")
+  fun observeAll(): Flow<List<ClientEntity>>
+
+  @Query("SELECT * FROM clients ORDER BY createdAt DESC, id DESC")
+  suspend fun getAllOnce(): List<ClientEntity>
+
+  @Query("SELECT * FROM clients WHERE memberId = :memberId LIMIT 1")
+  suspend fun getByMemberId(memberId: Long): ClientEntity?
+
+  @Query("SELECT * FROM clients WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+  suspend fun getByName(name: String): ClientEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsert(entity: ClientEntity): Long
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(entities: List<ClientEntity>)
+
+  @Query("DELETE FROM clients WHERE id = :id")
+  suspend fun deleteById(id: Long)
+
+  @Query("DELETE FROM clients")
   suspend fun deleteAll()
 }
 

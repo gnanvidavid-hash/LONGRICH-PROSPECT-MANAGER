@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -13,11 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -36,15 +40,22 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -53,22 +64,31 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.UiEvent
 import com.example.ui.screens.AdminScreen
+import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FollowUpsScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.MembersScreen
 import com.example.ui.screens.SalesScreen
 import com.example.ui.theme.LongrichProTheme
+import com.example.util.Formatters
+import com.example.util.NotificationHelper
+import com.example.util.configureAppCheck
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 @Serializable data object DashboardRoute
 @Serializable data object MembersRoute
 @Serializable data object SalesRoute
 @Serializable data object FollowUpsRoute
+@Serializable data class AiAssistantRoute(val initialTab: Int = 0)
 @Serializable data object AdminRoute
 
 private data class NavItem(
@@ -83,13 +103,16 @@ private data class NavItem(
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    configureAppCheck(this, intent)
     enableEdgeToEdge()
     setContent {
       val viewModel: MainViewModel = viewModel()
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
       val authError by viewModel.authError.collectAsStateWithLifecycle()
+      val forgotPasswordError by viewModel.forgotPasswordError.collectAsStateWithLifecycle()
       val adminAuthError by viewModel.adminAuthError.collectAsStateWithLifecycle()
       val snackbarHostState = remember { SnackbarHostState() }
+      val lifecycleOwner = LocalLifecycleOwner.current
 
       LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -97,6 +120,25 @@ class MainActivity : ComponentActivity() {
             is UiEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
           }
         }
+      }
+
+      // Check 5-minute auto-lock every 5 seconds while unlocked
+      LaunchedEffect(uiState.isAuthenticated) {
+        while (isActive && uiState.isAuthenticated) {
+          delay(5_000L)
+          viewModel.checkAutoLockTimeout()
+        }
+      }
+
+      // Also check timeout immediately when returning to the app from background
+      DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+          if (event == Lifecycle.Event.ON_RESUME) {
+            viewModel.checkAutoLockTimeout()
+          }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
       }
 
       LongrichProTheme(themeMode = uiState.settings.themeMode) {
@@ -109,10 +151,17 @@ class MainActivity : ComponentActivity() {
           !uiState.isAuthenticated -> {
             LoginScreen(
               hasPassword = uiState.hasPassword,
+              hasPin = uiState.hasPin,
+              displayName = uiState.settings.displayName,
               authError = authError,
-              onCreatePassword = viewModel::createPassword,
-              onLogin = viewModel::login,
+              forgotPasswordError = forgotPasswordError,
+              onCreateAccount = viewModel::createAccount,
+              onSetupMissingPin = viewModel::setupMissingPin,
+              onUnlockWithPin = viewModel::unlockWithPin,
+              onLoginWithPassword = viewModel::loginWithPassword,
+              onResetForgottenPassword = viewModel::resetForgottenPassword,
               onClearError = viewModel::clearAuthError,
+              onClearForgotPasswordError = viewModel::clearForgotPasswordError,
             )
           }
           else -> {
@@ -136,62 +185,122 @@ private fun MainAppShell(
   snackbarHostState: SnackbarHostState,
   viewModel: MainViewModel,
 ) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val navController = rememberNavController()
   val navBackStackEntry by navController.currentBackStackEntryAsState()
   val currentDestination = navBackStackEntry?.destination
+  val aiState by viewModel.aiState.collectAsStateWithLifecycle()
   val dueCount = uiState.dashboardKpis.dueTodayOrOverdueCount
 
-  val navItems =
-    remember(dueCount) {
-      listOf(
-        NavItem(
-          label = "Accueil",
-          route = DashboardRoute,
-          selectedIcon = Icons.Filled.Dashboard,
-          unselectedIcon = Icons.Outlined.Dashboard,
-          testTag = "nav_dashboard",
-        ),
-        NavItem(
-          label = "Filleuls",
-          route = MembersRoute,
-          selectedIcon = Icons.Filled.Groups,
-          unselectedIcon = Icons.Outlined.Groups,
-          testTag = "nav_members",
-        ),
-        NavItem(
-          label = "Ventes",
-          route = SalesRoute,
-          selectedIcon = Icons.Filled.ShoppingBag,
-          unselectedIcon = Icons.Outlined.ShoppingBag,
-          testTag = "nav_sales",
-        ),
-        NavItem(
-          label = "Relances",
-          route = FollowUpsRoute,
-          selectedIcon = Icons.Filled.NotificationsActive,
-          unselectedIcon = Icons.Outlined.NotificationsActive,
-          testTag = "nav_followups",
-          badgeCount = dueCount,
-        ),
-        NavItem(
-          label = "Admin",
-          route = AdminRoute,
-          selectedIcon = Icons.Filled.AdminPanelSettings,
-          unselectedIcon = Icons.Outlined.AdminPanelSettings,
-          testTag = "nav_admin",
-        ),
-      )
-    }
+  val firstDueClientName = remember(uiState.followUps) {
+    val todayEnd = Formatters.endOfDayMillis()
+    uiState.followUps
+      .filter { !it.isDone && it.dueDate <= todayEnd }
+      .minByOrNull { it.dueDate }
+      ?.clientName
+  }
 
-  fun navigateTo(route: Any) {
-    navController.navigate(route) {
-      popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-      launchSingleTop = true
-      restoreState = true
+  // Smart automation: trigger Android notification when follow-ups are due
+  LaunchedEffect(uiState.isAuthenticated, dueCount, firstDueClientName) {
+    if (uiState.isAuthenticated && dueCount > 0) {
+      NotificationHelper.notifyDueFollowUps(
+        context = context,
+        dueCount = dueCount,
+        firstClientName = firstDueClientName,
+      )
     }
   }
 
-  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+  // Admin icon ONLY appears when uiState.isAdminTabVisible is true (unlocked via 61704492)
+  val navItems =
+    remember(dueCount, uiState.isAdminTabVisible) {
+      buildList {
+        add(
+          NavItem(
+            label = "Accueil",
+            route = DashboardRoute,
+            selectedIcon = Icons.Filled.Dashboard,
+            unselectedIcon = Icons.Outlined.Dashboard,
+            testTag = "nav_dashboard",
+          )
+        )
+        add(
+          NavItem(
+            label = "Filleuls",
+            route = MembersRoute,
+            selectedIcon = Icons.Filled.Groups,
+            unselectedIcon = Icons.Outlined.Groups,
+            testTag = "nav_members",
+          )
+        )
+        add(
+          NavItem(
+            label = "Ventes",
+            route = SalesRoute,
+            selectedIcon = Icons.Filled.ShoppingBag,
+            unselectedIcon = Icons.Outlined.ShoppingBag,
+            testTag = "nav_sales",
+          )
+        )
+        add(
+          NavItem(
+            label = "Relances",
+            route = FollowUpsRoute,
+            selectedIcon = Icons.Filled.NotificationsActive,
+            unselectedIcon = Icons.Outlined.NotificationsActive,
+            testTag = "nav_followups",
+            badgeCount = dueCount,
+          )
+        )
+        add(
+          NavItem(
+            label = "IA",
+            route = AiAssistantRoute(0),
+            selectedIcon = Icons.Filled.AutoAwesome,
+            unselectedIcon = Icons.Outlined.AutoAwesome,
+            testTag = "nav_ai",
+          )
+        )
+        if (uiState.isAdminTabVisible) {
+          add(
+            NavItem(
+              label = "Admin",
+              route = AdminRoute,
+              selectedIcon = Icons.Filled.AdminPanelSettings,
+              unselectedIcon = Icons.Outlined.AdminPanelSettings,
+              testTag = "nav_admin",
+            )
+          )
+        }
+      }
+    }
+
+  fun navigateTo(route: Any) {
+    viewModel.recordUserActivity()
+    navController.navigate(route) {
+      popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+      launchSingleTop = true
+      restoreState = route !is AiAssistantRoute
+    }
+  }
+
+  // If Admin is locked while viewing AdminRoute, automatically return to Dashboard
+  LaunchedEffect(uiState.isAdminTabVisible, currentDestination) {
+    if (!uiState.isAdminTabVisible && currentDestination?.hasRoute(AdminRoute::class) == true) {
+      navigateTo(DashboardRoute)
+    }
+  }
+
+  BoxWithConstraints(
+    modifier =
+      Modifier.fillMaxSize().pointerInput(Unit) {
+        awaitEachGesture {
+          awaitFirstDown(requireUnconsumed = false)
+          viewModel.recordUserActivity()
+        }
+      }
+  ) {
     val useRail = maxWidth >= 600.dp
 
     Scaffold(
@@ -252,10 +361,16 @@ private fun MainAppShell(
           composable<DashboardRoute> {
             DashboardScreen(
               uiState = uiState,
+              adminAuthError = adminAuthError,
               onToggleTheme = viewModel::cycleThemeMode,
               onLogout = viewModel::logout,
+              onUnlockAdmin = viewModel::unlockAdmin,
+              onClearAdminAuthError = viewModel::clearAdminAuthError,
+              onOpenAdmin = { navigateTo(AdminRoute) },
               onOpenFollowUps = { navigateTo(FollowUpsRoute) },
               onOpenSales = { navigateTo(SalesRoute) },
+              onOpenAiAssistant = { navigateTo(AiAssistantRoute(initialTab = 0)) },
+              onOpenReports = { navigateTo(AiAssistantRoute(initialTab = 1)) },
               onMarkFollowUpDone = viewModel::markFollowUpDone,
             )
           }
@@ -264,6 +379,8 @@ private fun MainAppShell(
               uiState = uiState,
               onSaveMember = viewModel::upsertMember,
               onDeleteMember = viewModel::deleteMember,
+              onConvertMemberToClient = viewModel::convertMemberToClient,
+              onDeleteClient = viewModel::deleteClient,
             )
           }
           composable<SalesRoute> {
@@ -271,6 +388,7 @@ private fun MainAppShell(
               uiState = uiState,
               onSaveSale = viewModel::saveSale,
               onConfirmSale = viewModel::confirmSale,
+              onMarkSaleDelivered = viewModel::markSaleDelivered,
               onCancelSale = viewModel::cancelSale,
               onDeleteSale = viewModel::deleteSale,
               onRequestWithdrawal = viewModel::requestWithdrawal,
@@ -282,15 +400,27 @@ private fun MainAppShell(
             FollowUpsScreen(
               uiState = uiState,
               onSaveFollowUp = viewModel::upsertFollowUp,
+              onProposeInactiveFollowUp = viewModel::proposeFollowUpForInactiveProspect,
               onMarkDone = viewModel::markFollowUpDone,
               onDeleteFollowUp = viewModel::deleteFollowUp,
+            )
+          }
+          composable<AiAssistantRoute> { backStackEntry ->
+            val args = backStackEntry.toRoute<AiAssistantRoute>()
+            AiAssistantScreen(
+              uiState = uiState,
+              aiState = aiState,
+              initialTab = args.initialTab,
+              onGenerateAi = viewModel::generateAiResponse,
+              onCreateFollowUp = viewModel::upsertFollowUp,
+              onNotifyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
             )
           }
           composable<AdminRoute> {
             AdminScreen(
               uiState = uiState,
               adminAuthError = adminAuthError,
-              onUnlockAdmin = viewModel::unlockAdmin,
+              onUnlockAdmin = { code -> viewModel.unlockAdmin(code) },
               onLockAdmin = viewModel::lockAdmin,
               onClearAdminAuthError = viewModel::clearAdminAuthError,
               onSaveSettings = viewModel::saveSettings,
@@ -299,6 +429,7 @@ private fun MainAppShell(
               onSaveCategories = viewModel::saveCategories,
               onSaveTemplates = viewModel::saveTemplates,
               onChangePassword = viewModel::changePassword,
+              onChangePin = viewModel::changePin,
               onExportBackupJson = viewModel::exportBackupJson,
               onImportBackupJson = viewModel::importBackupJson,
               onExportMembersCsv = viewModel::exportMembersCsv,

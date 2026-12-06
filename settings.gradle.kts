@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Longrich Pro"
+rootProject.name = "Prospect Manager"
 
 include(":app")

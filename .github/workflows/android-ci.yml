@@ -23,11 +23,14 @@ jobs:
       - name: Récupérer le dépôt
         uses: actions/checkout@v4
 
-      - name: Configurer JDK 17
+      - name: Configurer JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
+
+      - name: Configurer Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Configurer Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -35,7 +38,13 @@ jobs:
       - name: Préparer debug.keystore
         run: |
           if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            base64 -d debug.keystore.base64 > debug.keystore || true
+          fi
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
           chmod +x gradlew
 
@@ -48,7 +57,7 @@ jobs:
       - name: Publier l'APK en artefact téléchargeable
         uses: actions/upload-artifact@v4
         with:
-          name: LongrichPro-debug-apk
+          name: ProspectManager-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
@@ -60,10 +69,13 @@ jobs:
           generate_release_notes: true
 
       - name: Notifier le webhook sortant (optionnel)
-        if: ${{ secrets.WEBHOOK_URL != '' }}
         env:
           WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
         run: |
-          curl -sS -X POST "$WEBHOOK_URL" \
-            -H "Content-Type: application/json" \
-            -d "{\"event\":\"android_build_success\",\"repo\":\"${{ github.repository }}\",\"ref\":\"${{ github.ref_name }}\",\"sha\":\"${{ github.sha }}\",\"run_url\":\"https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}"
+          if [ -n "$WEBHOOK_URL" ]; then
+            curl -sS -X POST "$WEBHOOK_URL" \
+              -H "Content-Type: application/json" \
+              -d "{\"event\":\"android_build_success\",\"repo\":\"${{ github.repository }}\",\"ref\":\"${{ github.ref_name }}\",\"sha\":\"${{ github.sha }}\",\"run_url\":\"https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}"
+          else
+            echo "Aucun secret WEBHOOK_URL configuré, étape ignorée."
+          fi

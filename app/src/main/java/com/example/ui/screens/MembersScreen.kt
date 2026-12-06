@@ -26,24 +26,30 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,6 +62,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.model.Client
+import com.example.model.InterestType
 import com.example.model.Member
 import com.example.model.MemberSortOrder
 import com.example.model.MemberStatus
@@ -74,13 +82,17 @@ import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.WhatsAppGreen
 import com.example.util.Formatters
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MembersScreen(
   uiState: MainUiState,
   onSaveMember: (Member) -> Unit,
   onDeleteMember: (Long) -> Unit,
+  onConvertMemberToClient: (Member) -> Unit,
+  onDeleteClient: (Long) -> Unit,
 ) {
   val context = LocalContext.current
+  var selectedSection by rememberSaveable { mutableIntStateOf(0) }
   var query by rememberSaveable { mutableStateOf("") }
   var selectedStatus by rememberSaveable { mutableStateOf<MemberStatus?>(null) }
   var selectedCountry by rememberSaveable { mutableStateOf("Tous") }
@@ -89,6 +101,7 @@ fun MembersScreen(
   var editingMember by remember { mutableStateOf<Member?>(null) }
   var showFormDialog by remember { mutableStateOf(false) }
   var memberToDelete by remember { mutableStateOf<Member?>(null) }
+  var clientToDelete by remember { mutableStateOf<Client?>(null) }
 
   val countryOptions = remember(uiState.countries) { listOf("Tous") + uiState.countries }
   val memberById = remember(uiState.members) { uiState.members.associateBy { it.id } }
@@ -117,135 +130,191 @@ fun MembersScreen(
 
   Scaffold(
     floatingActionButton = {
-      FloatingActionButton(
-        onClick = {
-          editingMember = null
-          showFormDialog = true
-        },
-        modifier = Modifier.testTag("add_member_fab"),
-      ) {
-        Icon(imageVector = Icons.Filled.Add, contentDescription = "Ajouter un filleul ou prospect")
+      if (selectedSection == 0) {
+        FloatingActionButton(
+          onClick = {
+            editingMember = null
+            showFormDialog = true
+          },
+          modifier = Modifier.testTag("add_member_fab"),
+        ) {
+          Icon(imageVector = Icons.Filled.Add, contentDescription = "Ajouter un filleul ou prospect")
+        }
       }
     }
   ) { innerPadding ->
     Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Text(
-          text = "Filleuls & Prospects (${filteredMembers.size})",
+          text = "Réseau & Clients",
           style = MaterialTheme.typography.headlineMedium,
         )
-
-        OutlinedTextField(
-          value = query,
-          onValueChange = { query = it },
-          placeholder = { Text("Rechercher nom, téléphone, note...") },
-          leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-          trailingIcon = {
-            if (query.isNotEmpty()) {
-              IconButton(onClick = { query = "" }) {
-                Icon(Icons.Filled.Close, contentDescription = "Effacer")
-              }
-            }
-          },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth().testTag("members_search_input"),
-        )
-
-        // Status chips
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          FilterChip(
-            selected = selectedStatus == null,
-            onClick = { selectedStatus = null },
-            label = { Text("Tous") },
-          )
-          MemberStatus.entries.forEach { status ->
-            FilterChip(
-              selected = selectedStatus == status,
-              onClick = {
-                selectedStatus = if (selectedStatus == status) null else status
-              },
-              label = { Text(status.label) },
-            )
-          }
-        }
-
-        // Country & Sort selectors
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          DropdownSelectorField(
-            label = "Pays",
-            selectedLabel = selectedCountry,
-            options = countryOptions,
-            optionLabel = { it },
-            onOptionSelected = { selectedCountry = it },
-            modifier = Modifier.weight(1f),
-            testTag = "members_country_filter",
-          )
-          DropdownSelectorField(
-            label = "Tri",
-            selectedLabel = sortOrder.label,
-            options = MemberSortOrder.entries,
-            optionLabel = { it.label },
-            onOptionSelected = { sortOrder = it },
-            modifier = Modifier.weight(1f),
-            testTag = "members_sort_filter",
-          )
-        }
       }
 
-      if (filteredMembers.isEmpty()) {
-        LazyColumn(
-          modifier = Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(16.dp),
-        ) {
-          item {
-            EmptyStateCard(
-              icon = Icons.Filled.GroupAdd,
-              title =
-                if (uiState.members.isEmpty()) "Aucun filleul ou prospect"
-                else "Aucun résultat pour ces filtres",
-              description =
-                if (uiState.members.isEmpty())
-                  "Ajoutez vos contacts WhatsApp et partenaires Longrich pour suivre votre réseau."
-                else "Essayez de modifier votre recherche ou vos filtres.",
-              actionLabel = "Ajouter un contact",
-              onAction = {
-                editingMember = null
-                showFormDialog = true
-              },
-              actionTestTag = "members_empty_add_btn",
-            )
+      SecondaryTabRow(selectedTabIndex = selectedSection) {
+        Tab(
+          selected = selectedSection == 0,
+          onClick = { selectedSection = 0 },
+          text = { Text("Prospects & Filleuls (${uiState.members.size})", maxLines = 1) },
+        )
+        Tab(
+          selected = selectedSection == 1,
+          onClick = { selectedSection = 1 },
+          text = { Text("Clients (${uiState.clients.size})", maxLines = 1) },
+        )
+      }
+
+      if (selectedSection == 1) {
+        if (uiState.clients.isEmpty()) {
+          LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+            item {
+              EmptyStateCard(
+                icon = Icons.Filled.HowToReg,
+                title = "Aucune fiche client",
+                description =
+                  "Les fiches clients sont créées automatiquement dès qu'un prospect devient client/partenaire ou lors d'une vente confirmée.",
+                actionLabel = "Voir les prospects",
+                onAction = { selectedSection = 0 },
+                actionTestTag = "clients_empty_back_btn",
+              )
+            }
+          }
+        } else {
+          LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            items(uiState.clients, key = { it.id }) { client ->
+              ClientCard(
+                client = client,
+                currencySymbol = uiState.settings.currencySymbol,
+                onWhatsApp = {
+                  val msg =
+                    "Bonjour ${client.name}, merci pour votre confiance ! Comment puis-je vous aider aujourd'hui ?"
+                  openWhatsApp(context, client.whatsappPhone, msg)
+                },
+                onDelete = { clientToDelete = client },
+              )
+            }
           }
         }
       } else {
-        LazyColumn(
-          modifier = Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          items(filteredMembers, key = { it.id }) { member ->
-            MemberCard(
-              member = member,
-              sponsorName = member.sponsorId?.let { memberById[it]?.name },
-              onWhatsApp = {
-                val msg =
-                  "Bonjour ${member.name}, j'espère que vous allez bien ! Je vous contacte au sujet de votre activité Longrich."
-                openWhatsApp(context, member.whatsappPhone, msg)
-              },
-              onEdit = {
-                editingMember = member
-                showFormDialog = true
-              },
-              onDelete = { memberToDelete = member },
+          OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Rechercher nom, téléphone, note...") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+              if (query.isNotEmpty()) {
+                IconButton(onClick = { query = "" }) {
+                  Icon(Icons.Filled.Close, contentDescription = "Effacer")
+                }
+              }
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("members_search_input"),
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            FilterChip(
+              selected = selectedStatus == null,
+              onClick = { selectedStatus = null },
+              label = { Text("Tous") },
             )
+            MemberStatus.entries.forEach { status ->
+              FilterChip(
+                selected = selectedStatus == status,
+                onClick = {
+                  selectedStatus = if (selectedStatus == status) null else status
+                },
+                label = { Text(status.label) },
+              )
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            DropdownSelectorField(
+              label = "Pays",
+              selectedLabel = selectedCountry,
+              options = countryOptions,
+              optionLabel = { it },
+              onOptionSelected = { selectedCountry = it },
+              modifier = Modifier.weight(1f),
+              testTag = "members_country_filter",
+            )
+            DropdownSelectorField(
+              label = "Tri",
+              selectedLabel = sortOrder.label,
+              options = MemberSortOrder.entries,
+              optionLabel = { it.label },
+              onOptionSelected = { sortOrder = it },
+              modifier = Modifier.weight(1f),
+              testTag = "members_sort_filter",
+            )
+          }
+        }
+
+        if (filteredMembers.isEmpty()) {
+          LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+          ) {
+            item {
+              EmptyStateCard(
+                icon = Icons.Filled.GroupAdd,
+                title =
+                  if (uiState.members.isEmpty()) "Aucun filleul ou prospect"
+                  else "Aucun résultat pour ces filtres",
+                description =
+                  if (uiState.members.isEmpty())
+                    "Ajoutez vos contacts WhatsApp et partenaires Longrich pour suivre votre réseau."
+                  else "Essayez de modifier votre recherche ou vos filtres.",
+                actionLabel = "Ajouter un contact",
+                onAction = {
+                  editingMember = null
+                  showFormDialog = true
+                },
+                actionTestTag = "members_empty_add_btn",
+              )
+            }
+          }
+        } else {
+          LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            items(filteredMembers, key = { it.id }) { member ->
+              MemberCard(
+                member = member,
+                sponsorName = member.sponsorId?.let { memberById[it]?.name },
+                onWhatsApp = {
+                  val msg =
+                    "Bonjour ${member.name}, j'espère que vous allez bien ! Je vous contacte au sujet de votre intérêt (${member.interestType.label})."
+                  openWhatsApp(context, member.whatsappPhone, msg)
+                },
+                onConvertToClient = { onConvertMemberToClient(member) },
+                onEdit = {
+                  editingMember = member
+                  showFormDialog = true
+                },
+                onDelete = { memberToDelete = member },
+              )
+            }
           }
         }
       }
@@ -277,6 +346,18 @@ fun MembersScreen(
       onDismiss = { memberToDelete = null },
     )
   }
+
+  clientToDelete?.let { target ->
+    ConfirmDeleteDialog(
+      title = "Supprimer cette fiche client ?",
+      message = "Voulez-vous supprimer le client « ${target.name} » ?",
+      onConfirm = {
+        onDeleteClient(target.id)
+        clientToDelete = null
+      },
+      onDismiss = { clientToDelete = null },
+    )
+  }
 }
 
 @Composable
@@ -284,6 +365,7 @@ private fun MemberCard(
   member: Member,
   sponsorName: String?,
   onWhatsApp: () -> Unit,
+  onConvertToClient: () -> Unit,
   onEdit: () -> Unit,
   onDelete: () -> Unit,
 ) {
@@ -326,17 +408,22 @@ private fun MemberCard(
       }
 
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        StatusPill(
+          text = member.interestType.label,
+          containerColor = MaterialTheme.colorScheme.secondaryContainer,
+          contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
         StatusPill(
           text = "Pack : ${member.packLevel}",
           containerColor = MaterialTheme.colorScheme.primaryContainer,
           contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         )
         Text(
-          text = "Inscrit le ${Formatters.formatDate(member.registrationDate)}",
+          text = Formatters.formatDate(member.registrationDate),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -359,6 +446,17 @@ private fun MemberCard(
         )
       }
 
+      if (member.status == MemberStatus.PROSPECT || member.status == MemberStatus.CONTACTE) {
+        OutlinedButton(
+          onClick = onConvertToClient,
+          modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
+        ) {
+          Icon(Icons.Filled.HowToReg, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Convertir en client / partenaire")
+        }
+      }
+
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -375,10 +473,92 @@ private fun MemberCard(
             modifier = Modifier.size(18.dp),
           )
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Écrire sur WhatsApp", maxLines = 1)
+          Text("WhatsApp", maxLines = 1)
         }
         IconButton(onClick = onEdit, modifier = Modifier.minimumInteractiveComponentSize()) {
           Icon(Icons.Filled.Edit, contentDescription = "Modifier")
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize()) {
+          Icon(
+            Icons.Filled.Delete,
+            contentDescription = "Supprimer",
+            tint = MaterialTheme.colorScheme.error,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ClientCard(
+  client: Client,
+  currencySymbol: String,
+  onWhatsApp: () -> Unit,
+  onDelete: () -> Unit,
+) {
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = client.name,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+          )
+          Text(
+            text = "${client.whatsappPhone.ifBlank { "Téléphone non renseigné" }} • ${client.country}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        StatusPill(
+          text = client.interestType.label,
+          containerColor = StatusSuccess.copy(alpha = 0.16f),
+          contentColor = StatusSuccess,
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = "Commandes : ${client.totalOrders}",
+          style = MaterialTheme.typography.labelLarge,
+        )
+        Text(
+          text = "Total achats : ${Formatters.formatCurrency(client.totalSpent, currencySymbol)}",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Button(
+          onClick = onWhatsApp,
+          enabled = client.whatsappPhone.isNotBlank(),
+          colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen, contentColor = Color.White),
+          modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
+        ) {
+          Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Écrire sur WhatsApp", maxLines = 1)
         }
         IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize()) {
           Icon(
@@ -405,6 +585,7 @@ private fun MemberFormDialog(
   var phone by remember { mutableStateOf(initial?.whatsappPhone ?: "") }
   var country by remember { mutableStateOf(initial?.country ?: countries.firstOrNull() ?: "Côte d'Ivoire") }
   var status by remember { mutableStateOf(initial?.status ?: MemberStatus.PROSPECT) }
+  var interestType by remember { mutableStateOf(initial?.interestType ?: InterestType.PRODUITS) }
   var packLevel by remember { mutableStateOf(initial?.packLevel ?: packs.firstOrNull()?.name ?: "Étudiant") }
   var registrationDate by remember {
     mutableStateOf(initial?.registrationDate ?: System.currentTimeMillis())
@@ -448,6 +629,14 @@ private fun MemberFormDialog(
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("member_phone_input"),
+        )
+        DropdownSelectorField(
+          label = "Intérêt principal",
+          selectedLabel = interestType.label,
+          options = InterestType.entries,
+          optionLabel = { it.label },
+          onOptionSelected = { interestType = it },
+          testTag = "member_interest_select",
         )
         DropdownSelectorField(
           label = "Pays",
@@ -526,6 +715,8 @@ private fun MemberFormDialog(
               registrationDate = registrationDate,
               sponsorId = sponsorId,
               notes = notes.trim(),
+              interestType = interestType,
+              lastActivityAt = System.currentTimeMillis(),
             )
           )
         },

@@ -28,6 +28,11 @@ class PreferencesStore(private val context: Context) {
   private object Keys {
     val PASSWORD_HASH = stringPreferencesKey("password_hash")
     val PASSWORD_SALT = stringPreferencesKey("password_salt")
+    val PIN_HASH = stringPreferencesKey("pin_hash")
+    val PIN_SALT = stringPreferencesKey("pin_salt")
+    val FIRST_NAME = stringPreferencesKey("first_name")
+    val LAST_NAME = stringPreferencesKey("last_name")
+    val USER_COUNTRY = stringPreferencesKey("user_country")
     val SETTINGS_JSON = stringPreferencesKey("settings_json")
     val COUNTRIES_JSON = stringPreferencesKey("countries_json")
     val PACKS_JSON = stringPreferencesKey("packs_json")
@@ -38,6 +43,11 @@ class PreferencesStore(private val context: Context) {
   val hasPasswordFlow: Flow<Boolean> =
     context.dataStore.data.map { prefs ->
       !prefs[Keys.PASSWORD_HASH].isNullOrBlank() && !prefs[Keys.PASSWORD_SALT].isNullOrBlank()
+    }
+
+  val hasPinFlow: Flow<Boolean> =
+    context.dataStore.data.map { prefs ->
+      !prefs[Keys.PIN_HASH].isNullOrBlank() && !prefs[Keys.PIN_SALT].isNullOrBlank()
     }
 
   val settingsFlow: Flow<AppSettings> =
@@ -82,10 +92,71 @@ class PreferencesStore(private val context: Context) {
     return if (!hash.isNullOrBlank() && !salt.isNullOrBlank()) hash to salt else null
   }
 
+  suspend fun getPinCredentials(): Pair<String, String>? {
+    val prefs = context.dataStore.data.first()
+    val hash = prefs[Keys.PIN_HASH]
+    val salt = prefs[Keys.PIN_SALT]
+    return if (!hash.isNullOrBlank() && !salt.isNullOrBlank()) hash to salt else null
+  }
+
+  suspend fun getAccountIdentity(): Triple<String, String, String>? {
+    val prefs = context.dataStore.data.first()
+    val lastName = prefs[Keys.LAST_NAME] ?: ""
+    val firstName = prefs[Keys.FIRST_NAME] ?: ""
+    val country = prefs[Keys.USER_COUNTRY] ?: ""
+    return if (lastName.isNotBlank() || firstName.isNotBlank() || country.isNotBlank()) {
+      Triple(lastName, firstName, country)
+    } else {
+      null
+    }
+  }
+
+  suspend fun saveAccountCredentials(
+    country: String,
+    lastName: String,
+    firstName: String,
+    passwordHash: String,
+    passwordSalt: String,
+    pinHash: String,
+    pinSalt: String,
+  ) {
+    context.dataStore.edit { prefs ->
+      prefs[Keys.USER_COUNTRY] = country
+      prefs[Keys.LAST_NAME] = lastName
+      prefs[Keys.FIRST_NAME] = firstName
+      prefs[Keys.PASSWORD_HASH] = passwordHash
+      prefs[Keys.PASSWORD_SALT] = passwordSalt
+      prefs[Keys.PIN_HASH] = pinHash
+      prefs[Keys.PIN_SALT] = pinSalt
+      val currentSettings =
+        prefs[Keys.SETTINGS_JSON]?.let {
+          runCatching { json.decodeFromString<AppSettings>(it) }.getOrNull()
+        } ?: AppSettings()
+      val fullName = "$firstName $lastName".trim()
+      prefs[Keys.SETTINGS_JSON] =
+        json.encodeToString(currentSettings.copy(displayName = fullName, userCountry = country))
+
+      val existingCountries =
+        prefs[Keys.COUNTRIES_JSON]?.let {
+          runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        } ?: defaultCountries()
+      if (country.isNotBlank() && existingCountries.none { it.equals(country, ignoreCase = true) }) {
+        prefs[Keys.COUNTRIES_JSON] = json.encodeToString(listOf(country) + existingCountries)
+      }
+    }
+  }
+
   suspend fun savePasswordCredentials(hash: String, salt: String) {
     context.dataStore.edit { prefs ->
       prefs[Keys.PASSWORD_HASH] = hash
       prefs[Keys.PASSWORD_SALT] = salt
+    }
+  }
+
+  suspend fun savePinCredentials(hash: String, salt: String) {
+    context.dataStore.edit { prefs ->
+      prefs[Keys.PIN_HASH] = hash
+      prefs[Keys.PIN_SALT] = salt
     }
   }
 
@@ -115,11 +186,23 @@ class PreferencesStore(private val context: Context) {
     context.dataStore.edit { prefs ->
       val hash = prefs[Keys.PASSWORD_HASH]
       val salt = prefs[Keys.PASSWORD_SALT]
+      val pinHash = prefs[Keys.PIN_HASH]
+      val pinSalt = prefs[Keys.PIN_SALT]
+      val firstName = prefs[Keys.FIRST_NAME]
+      val lastName = prefs[Keys.LAST_NAME]
+      val userCountry = prefs[Keys.USER_COUNTRY]
       prefs.clear()
       if (!hash.isNullOrBlank() && !salt.isNullOrBlank()) {
         prefs[Keys.PASSWORD_HASH] = hash
         prefs[Keys.PASSWORD_SALT] = salt
       }
+      if (!pinHash.isNullOrBlank() && !pinSalt.isNullOrBlank()) {
+        prefs[Keys.PIN_HASH] = pinHash
+        prefs[Keys.PIN_SALT] = pinSalt
+      }
+      if (!firstName.isNullOrBlank()) prefs[Keys.FIRST_NAME] = firstName
+      if (!lastName.isNullOrBlank()) prefs[Keys.LAST_NAME] = lastName
+      if (!userCountry.isNullOrBlank()) prefs[Keys.USER_COUNTRY] = userCountry
     }
   }
 
@@ -186,7 +269,7 @@ class PreferencesStore(private val context: Context) {
           title = "Vœux d'anniversaire",
           reason = ReminderReason.ANNIVERSAIRE,
           body =
-            "Joyeux anniversaire {nom} ! Je vous souhaite une excellente santé, beaucoup de joie et plein de réussite avec Longrich.",
+            "Joyeux anniversaire {nom} ! Je vous souhaite une excellente santé, beaucoup de joie et plein de succès avec Longrich.",
         ),
       )
   }

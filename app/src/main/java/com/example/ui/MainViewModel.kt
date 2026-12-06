@@ -3,23 +3,33 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ai.AiAssistantUiState
+import com.example.data.ai.AiRepository
+import com.example.data.ai.AiRequest
+import com.example.data.ai.FirebaseAiRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.PreferencesStore
 import com.example.data.repository.BusinessDataSource
 import com.example.data.repository.LocalBusinessRepository
 import com.example.model.ActivityLog
 import com.example.model.AppSettings
+import com.example.model.Client
 import com.example.model.FollowUp
+import com.example.model.InterestType
 import com.example.model.Member
+import com.example.model.MemberStatus
 import com.example.model.MembershipPack
 import com.example.model.MessageTemplate
 import com.example.model.Product
+import com.example.model.ReminderReason
 import com.example.model.Sale
 import com.example.model.ThemeMode
 import com.example.model.Withdrawal
 import com.example.util.BusinessCalculations
+import com.example.util.CommercialReport
 import com.example.util.DashboardKpis
 import com.example.util.WalletSummary
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -34,7 +44,9 @@ import kotlinx.coroutines.launch
 data class MainUiState(
   val isLoading: Boolean = true,
   val hasPassword: Boolean = false,
+  val hasPin: Boolean = false,
   val isAuthenticated: Boolean = false,
+  val isAdminTabVisible: Boolean = false,
   val isAdminUnlocked: Boolean = false,
   val settings: AppSettings = AppSettings(),
   val countries: List<String> = emptyList(),
@@ -42,12 +54,18 @@ data class MainUiState(
   val categories: List<String> = emptyList(),
   val templates: List<MessageTemplate> = emptyList(),
   val members: List<Member> = emptyList(),
+  val clients: List<Client> = emptyList(),
+  val inactiveProspects: List<Member> = emptyList(),
   val products: List<Product> = emptyList(),
   val sales: List<Sale> = emptyList(),
   val withdrawals: List<Withdrawal> = emptyList(),
   val followUps: List<FollowUp> = emptyList(),
   val activityLogs: List<ActivityLog> = emptyList(),
   val dashboardKpis: DashboardKpis = DashboardKpis(0L, 0L, 0L, 0, 0, 0),
+  val dailyReport: CommercialReport =
+    BusinessCalculations.computeDailyReport(emptyList(), emptyList(), emptyList(), emptyList()),
+  val monthlyReport: CommercialReport =
+    BusinessCalculations.computeMonthlyReport(emptyList(), emptyList(), emptyList(), emptyList()),
   val walletSummary: WalletSummary = WalletSummary(0L, 0L, 0L, 0L),
 )
 
@@ -56,16 +74,30 @@ sealed interface UiEvent {
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
+  companion object {
+    const val AUTO_LOCK_TIMEOUT_MS = 5 * 60 * 1000L
+  }
+
   private val repository: BusinessDataSource =
     LocalBusinessRepository(
       database = AppDatabase.getInstance(application),
       preferencesStore = PreferencesStore(application),
     )
 
+  private val aiRepository: AiRepository = FirebaseAiRepository()
+  private var aiJob: Job? = null
+
+  private val _aiState = MutableStateFlow<AiAssistantUiState>(AiAssistantUiState.Idle)
+  val aiState: StateFlow<AiAssistantUiState> = _aiState.asStateFlow()
+
   private val _isAuthenticated = MutableStateFlow(false)
+  private val _isAdminTabVisible = MutableStateFlow(false)
   private val _isAdminUnlocked = MutableStateFlow(false)
   private val _authError = MutableStateFlow<String?>(null)
   val authError: StateFlow<String?> = _authError.asStateFlow()
+
+  private val _forgotPasswordError = MutableStateFlow<String?>(null)
+  val forgotPasswordError: StateFlow<String?> = _forgotPasswordError.asStateFlow()
 
   private val _adminAuthError = MutableStateFlow<String?>(null)
   val adminAuthError: StateFlow<String?> = _adminAuthError.asStateFlow()
@@ -73,8 +105,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val _events = MutableSharedFlow<UiEvent>()
   val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
-  private data class CoreConfig(
+  @Volatile private var lastActivityMillis: Long = System.currentTimeMillis()
+
+  private data class AuthFlags(
     val hasPassword: Boolean,
+    val hasPin: Boolean,
+    val isAuthenticated: Boolean,
+    val isAdminTabVisible: Boolean,
+    val isAdminUnlocked: Boolean,
+  )
+
+  private data class CoreConfig(
     val settings: AppSettings,
     val countries: List<String>,
     val packs: List<MembershipPack>,
@@ -84,6 +125,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   private data class CoreData(
     val members: List<Member>,
+    val clients: List<Client>,
     val products: List<Product>,
     val sales: List<Sale>,
     val withdrawals: List<Withdrawal>,
@@ -91,23 +133,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val activityLogs: List<ActivityLog>,
   )
 
-  private val configFlow =
+  private val authFlagsFlow =
     combine(
       repository.hasPassword,
+      repository.hasPin,
+      _isAuthenticated,
+      _isAdminTabVisible,
+      _isAdminUnlocked,
+    ) { hasPass, hasPin, isAuth, adminTab, adminUnlocked ->
+      AuthFlags(hasPass, hasPin, isAuth, adminTab, adminUnlocked)
+    }
+
+  private val configFlow =
+    combine(
       repository.settings,
       repository.countries,
       repository.packs,
       repository.categories,
-    ) { hasPass, settings, countries, packs, categories ->
+      repository.templates,
+    ) { settings, countries, packs, categories, templates ->
       CoreConfig(
-        hasPassword = hasPass,
         settings = settings,
         countries = countries,
         packs = packs,
         categories = categories,
-        templates = emptyList(),
+        templates = templates,
       )
-    }.combine(repository.templates) { cfg, templates -> cfg.copy(templates = templates) }
+    }
 
   private val dataFlow =
     combine(
@@ -119,25 +171,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) { members, products, sales, withdrawals, followUps ->
       CoreData(
         members = members,
+        clients = emptyList(),
         products = products,
         sales = sales,
         withdrawals = withdrawals,
         followUps = followUps,
         activityLogs = emptyList(),
       )
-    }.combine(repository.activityLogs) { data, logs -> data.copy(activityLogs = logs) }
+    }
+      .combine(repository.clients) { data, clients -> data.copy(clients = clients) }
+      .combine(repository.activityLogs) { data, logs -> data.copy(activityLogs = logs) }
 
   val uiState: StateFlow<MainUiState> =
-    combine(configFlow, dataFlow, _isAuthenticated, _isAdminUnlocked) {
-      cfg,
-      data,
-      isAuth,
-      isAdmin ->
+    combine(authFlagsFlow, configFlow, dataFlow) { auth, cfg, data ->
+      val now = System.currentTimeMillis()
       val kpis =
         BusinessCalculations.computeDashboardKpis(
           members = data.members,
+          clients = data.clients,
           sales = data.sales,
           followUps = data.followUps,
+          nowMillis = now,
+        )
+      val inactiveProspects =
+        BusinessCalculations.findInactiveProspects(
+          members = data.members,
+          sales = data.sales,
+          followUps = data.followUps,
+          nowMillis = now,
+        )
+      val dailyReport =
+        BusinessCalculations.computeDailyReport(
+          members = data.members,
+          clients = data.clients,
+          sales = data.sales,
+          followUps = data.followUps,
+          nowMillis = now,
+        )
+      val monthlyReport =
+        BusinessCalculations.computeMonthlyReport(
+          members = data.members,
+          clients = data.clients,
+          sales = data.sales,
+          followUps = data.followUps,
+          nowMillis = now,
         )
       val wallet =
         BusinessCalculations.computeWalletSummary(
@@ -146,21 +223,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
       MainUiState(
         isLoading = false,
-        hasPassword = cfg.hasPassword,
-        isAuthenticated = isAuth,
-        isAdminUnlocked = isAdmin,
+        hasPassword = auth.hasPassword,
+        hasPin = auth.hasPin,
+        isAuthenticated = auth.isAuthenticated,
+        isAdminTabVisible = auth.isAdminTabVisible,
+        isAdminUnlocked = auth.isAdminUnlocked,
         settings = cfg.settings,
         countries = cfg.countries,
         packs = cfg.packs,
         categories = cfg.categories,
         templates = cfg.templates,
         members = data.members,
+        clients = data.clients,
+        inactiveProspects = inactiveProspects,
         products = data.products,
         sales = data.sales,
         withdrawals = data.withdrawals,
         followUps = data.followUps,
         activityLogs = data.activityLogs,
         dashboardKpis = kpis,
+        dailyReport = dailyReport,
+        monthlyReport = monthlyReport,
         walletSummary = wallet,
       )
     }.stateIn(
@@ -169,70 +252,222 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       initialValue = MainUiState(isLoading = true),
     )
 
+  fun recordUserActivity() {
+    lastActivityMillis = System.currentTimeMillis()
+  }
+
+  fun checkAutoLockTimeout() {
+    if (!_isAuthenticated.value) return
+    val elapsed = System.currentTimeMillis() - lastActivityMillis
+    if (elapsed >= AUTO_LOCK_TIMEOUT_MS) {
+      _isAuthenticated.value = false
+      _isAdminUnlocked.value = false
+      _isAdminTabVisible.value = false
+      viewModelScope.launch {
+        _events.emit(
+          UiEvent.ShowMessage("Session verrouillée automatiquement après 5 minutes.")
+        )
+      }
+    }
+  }
+
   fun clearAuthError() {
     _authError.value = null
+  }
+
+  fun clearForgotPasswordError() {
+    _forgotPasswordError.value = null
   }
 
   fun clearAdminAuthError() {
     _adminAuthError.value = null
   }
 
-  fun createPassword(password: String, confirm: String) {
+  fun createAccount(
+    country: String,
+    lastName: String,
+    firstName: String,
+    password: String,
+    confirmPassword: String,
+    pin: String,
+    confirmPin: String,
+  ) {
+    if (country.isBlank()) {
+      _authError.value = "Veuillez écrire votre pays avant de créer le compte."
+      return
+    }
+    if (lastName.isBlank() || firstName.isBlank()) {
+      _authError.value = "Le nom et le prénom sont obligatoires."
+      return
+    }
     if (password.length < 4) {
       _authError.value = "Le mot de passe doit contenir au moins 4 caractères."
       return
     }
-    if (password != confirm) {
+    if (password != confirmPassword) {
       _authError.value = "Les deux mots de passe ne correspondent pas."
       return
     }
+    if (pin.length != 5 || !pin.all { it.isDigit() }) {
+      _authError.value = "Le code PIN doit contenir exactement 5 chiffres."
+      return
+    }
+    if (pin != confirmPin) {
+      _authError.value = "Les deux codes PIN ne correspondent pas."
+      return
+    }
     viewModelScope.launch {
-      repository.createOwnerPassword(password)
+      repository.createAccount(country, lastName, firstName, password, pin)
+      lastActivityMillis = System.currentTimeMillis()
       _authError.value = null
+      _isAdminTabVisible.value = false
+      _isAdminUnlocked.value = false
       _isAuthenticated.value = true
-      _events.emit(UiEvent.ShowMessage("Compte propriétaire configuré."))
+      _events.emit(UiEvent.ShowMessage("Compte créé avec succès. Bienvenue $firstName !"))
     }
   }
 
-  fun login(password: String) {
+  fun setupMissingPin(pin: String, confirmPin: String) {
+    if (pin.length != 5 || !pin.all { it.isDigit() }) {
+      _authError.value = "Le code PIN doit contenir exactement 5 chiffres."
+      return
+    }
+    if (pin != confirmPin) {
+      _authError.value = "Les deux codes PIN ne correspondent pas."
+      return
+    }
+    viewModelScope.launch {
+      repository.setPin(pin)
+      lastActivityMillis = System.currentTimeMillis()
+      _authError.value = null
+      _isAuthenticated.value = true
+      _events.emit(UiEvent.ShowMessage("Code PIN à 5 chiffres enregistré."))
+    }
+  }
+
+  fun unlockWithPin(pin: String) {
+    if (pin.length != 5 || !pin.all { it.isDigit() }) {
+      _authError.value = "Saisissez votre code PIN à 5 chiffres."
+      return
+    }
+    viewModelScope.launch {
+      val ok = repository.verifyPin(pin)
+      if (ok) {
+        lastActivityMillis = System.currentTimeMillis()
+        _authError.value = null
+        _isAdminTabVisible.value = false
+        _isAdminUnlocked.value = false
+        _isAuthenticated.value = true
+      } else {
+        _authError.value = "Code PIN incorrect."
+      }
+    }
+  }
+
+  fun loginWithPassword(password: String) {
     if (password.isBlank()) {
       _authError.value = "Veuillez saisir votre mot de passe."
       return
     }
     viewModelScope.launch {
-      val ok = repository.verifyOwnerPassword(password)
-      if (ok) {
-        _authError.value = null
-        _isAuthenticated.value = true
-      } else {
-        _authError.value = "Mot de passe incorrect."
+      val isAdminCode = repository.verifyAdminAccessCode(password)
+      val isOwnerPass = repository.verifyOwnerPassword(password)
+      when {
+        isAdminCode -> {
+          lastActivityMillis = System.currentTimeMillis()
+          _authError.value = null
+          _isAdminTabVisible.value = true
+          _isAdminUnlocked.value = true
+          _isAuthenticated.value = true
+        }
+        isOwnerPass -> {
+          lastActivityMillis = System.currentTimeMillis()
+          _authError.value = null
+          _isAdminTabVisible.value = false
+          _isAdminUnlocked.value = false
+          _isAuthenticated.value = true
+        }
+        else -> {
+          _authError.value =
+            if (uiState.value.hasPassword) "Mot de passe incorrect."
+            else "Aucun compte local créé. Créez votre compte ou utilisez le code administrateur."
+        }
       }
+    }
+  }
+
+  fun resetForgottenPassword(
+    lastName: String,
+    firstName: String,
+    country: String,
+    pin: String,
+    newPassword: String,
+    confirmNewPassword: String,
+    onSuccess: () -> Unit,
+  ) {
+    if (lastName.isBlank() || firstName.isBlank() || country.isBlank()) {
+      _forgotPasswordError.value = "Saisissez votre nom, prénom et pays."
+      return
+    }
+    if (uiState.value.hasPin && (pin.length != 5 || !pin.all { it.isDigit() })) {
+      _forgotPasswordError.value = "Saisissez votre code PIN à 5 chiffres."
+      return
+    }
+    if (newPassword.length < 4) {
+      _forgotPasswordError.value = "Le nouveau mot de passe doit contenir au moins 4 caractères."
+      return
+    }
+    if (newPassword != confirmNewPassword) {
+      _forgotPasswordError.value = "Les deux nouveaux mots de passe ne correspondent pas."
+      return
+    }
+    viewModelScope.launch {
+      val result = repository.resetForgottenPassword(lastName, firstName, country, pin, newPassword)
+      result.fold(
+        onSuccess = {
+          _forgotPasswordError.value = null
+          _authError.value = null
+          onSuccess()
+          _events.emit(
+            UiEvent.ShowMessage("Mot de passe réinitialisé. Vous pouvez maintenant vous connecter.")
+          )
+        },
+        onFailure = { err ->
+          _forgotPasswordError.value = err.message ?: "Impossible de vérifier l'identité."
+        },
+      )
     }
   }
 
   fun logout() {
     _isAuthenticated.value = false
     _isAdminUnlocked.value = false
+    _isAdminTabVisible.value = false
   }
 
-  fun unlockAdmin(password: String) {
-    if (password.isBlank()) {
-      _adminAuthError.value = "Veuillez saisir le mot de passe."
-      return
+  fun unlockAdmin(code: String): Boolean {
+    if (code.isBlank()) {
+      _adminAuthError.value = "Veuillez saisir le mot de passe administrateur."
+      return false
     }
-    viewModelScope.launch {
-      val ok = repository.verifyOwnerPassword(password)
-      if (ok) {
-        _adminAuthError.value = null
-        _isAdminUnlocked.value = true
-      } else {
-        _adminAuthError.value = "Mot de passe incorrect."
+    return if (repository.verifyAdminAccessCode(code)) {
+      lastActivityMillis = System.currentTimeMillis()
+      _adminAuthError.value = null
+      _isAdminTabVisible.value = true
+      _isAdminUnlocked.value = true
+      viewModelScope.launch {
+        _events.emit(UiEvent.ShowMessage("Icône administrateur activée."))
       }
+      true
+    } else {
+      _adminAuthError.value = "Mot de passe administrateur invalide."
+      false
     }
   }
 
   fun lockAdmin() {
     _isAdminUnlocked.value = false
+    _isAdminTabVisible.value = false
   }
 
   fun changePassword(current: String, next: String, confirm: String) {
@@ -252,6 +487,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       val ok = repository.changeOwnerPassword(current, next)
       if (ok) {
         _events.emit(UiEvent.ShowMessage("Mot de passe mis à jour avec succès."))
+      } else {
+        _events.emit(UiEvent.ShowMessage("Mot de passe actuel incorrect.", isError = true))
+      }
+    }
+  }
+
+  fun changePin(currentPassword: String, newPin: String, confirmPin: String) {
+    if (newPin.length != 5 || !newPin.all { it.isDigit() }) {
+      viewModelScope.launch {
+        _events.emit(
+          UiEvent.ShowMessage("Le code PIN doit contenir exactement 5 chiffres.", isError = true)
+        )
+      }
+      return
+    }
+    if (newPin != confirmPin) {
+      viewModelScope.launch {
+        _events.emit(
+          UiEvent.ShowMessage("Les deux codes PIN ne correspondent pas.", isError = true)
+        )
+      }
+      return
+    }
+    viewModelScope.launch {
+      val ok = repository.changePin(currentPassword, newPin)
+      if (ok) {
+        _events.emit(UiEvent.ShowMessage("Code PIN à 5 chiffres mis à jour."))
       } else {
         _events.emit(UiEvent.ShowMessage("Mot de passe actuel incorrect.", isError = true))
       }
@@ -324,6 +586,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun convertMemberToClient(member: Member) {
+    viewModelScope.launch {
+      val updated =
+        member.copy(
+          status = MemberStatus.INSCRIT,
+          lastActivityAt = System.currentTimeMillis(),
+        )
+      repository.upsertMember(updated)
+      _events.emit(
+        UiEvent.ShowMessage("Fiche client créée automatiquement pour ${member.name}.")
+      )
+    }
+  }
+
+  fun upsertClient(client: Client) {
+    viewModelScope.launch {
+      repository.upsertClient(client)
+      _events.emit(
+        UiEvent.ShowMessage(
+          if (client.id == 0L) "Fiche client créée." else "Fiche client mise à jour."
+        )
+      )
+    }
+  }
+
+  fun deleteClient(clientId: Long) {
+    viewModelScope.launch {
+      repository.deleteClient(clientId)
+      _events.emit(UiEvent.ShowMessage("Fiche client supprimée."))
+    }
+  }
+
   fun upsertProduct(product: Product) {
     viewModelScope.launch {
       repository.upsertProduct(product)
@@ -347,7 +641,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       repository.saveSale(sale)
       _events.emit(
         UiEvent.ShowMessage(
-          if (sale.id == 0L) "Vente enregistrée (en attente de confirmation)."
+          if (sale.id == 0L) "Commande enregistrée et statistiques mises à jour."
           else "Vente mise à jour."
         )
       )
@@ -359,11 +653,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       val result = repository.confirmSale(saleId)
       result.fold(
         onSuccess = {
-          _events.emit(UiEvent.ShowMessage("Vente confirmée ! Gains crédités au portefeuille."))
+          _events.emit(UiEvent.ShowMessage("Vente confirmée ! Gains crédités et fiche client vérifiée."))
         },
         onFailure = { err ->
           _events.emit(
             UiEvent.ShowMessage(err.message ?: "Erreur lors de la confirmation.", isError = true)
+          )
+        },
+      )
+    }
+  }
+
+  fun markSaleDelivered(saleId: Long) {
+    viewModelScope.launch {
+      val result = repository.markSaleDelivered(saleId)
+      result.fold(
+        onSuccess = {
+          _events.emit(UiEvent.ShowMessage("Statut de livraison mis à jour : Livrée."))
+        },
+        onFailure = { err ->
+          _events.emit(
+            UiEvent.ShowMessage(err.message ?: "Erreur lors de la mise à jour.", isError = true)
           )
         },
       )
@@ -414,6 +724,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun proposeFollowUpForInactiveProspect(member: Member) {
+    viewModelScope.launch {
+      val interestFocus =
+        when (member.interestType) {
+          InterestType.PRODUITS -> "vos produits préférés"
+          InterestType.OPPORTUNITE -> "l'opportunité de partenariat"
+          InterestType.LES_DEUX -> "nos produits et notre opportunité"
+        }
+      val followUp =
+        FollowUp(
+          memberId = member.id,
+          clientName = member.name,
+          whatsappPhone = member.whatsappPhone,
+          dueDate = System.currentTimeMillis(),
+          reason = ReminderReason.SUIVI,
+          message =
+            "Bonjour {nom}, cela fait quelque temps que nous n'avons pas échangé ! Souhaitez-vous faire le point au sujet de $interestFocus ?",
+        )
+      repository.upsertFollowUp(followUp)
+      _events.emit(UiEvent.ShowMessage("Relance d'inactivité créée pour ${member.name}."))
+    }
+  }
+
   fun markFollowUpDone(followUpId: Long) {
     viewModelScope.launch {
       repository.markFollowUpDone(followUpId)
@@ -426,6 +759,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       repository.deleteFollowUp(followUpId)
       _events.emit(UiEvent.ShowMessage("Relance supprimée."))
     }
+  }
+
+  fun generateAiResponse(request: AiRequest) {
+    recordUserActivity()
+    aiJob?.cancel()
+    val snapshotState = uiState.value
+    aiJob =
+      viewModelScope.launch {
+        aiRepository.generateStream(request, snapshotState).collect { nextState ->
+          _aiState.value = nextState
+        }
+      }
+  }
+
+  fun resetAiState() {
+    aiJob?.cancel()
+    _aiState.value = AiAssistantUiState.Idle
   }
 
   suspend fun exportBackupJson(): String = repository.exportBackupJson()

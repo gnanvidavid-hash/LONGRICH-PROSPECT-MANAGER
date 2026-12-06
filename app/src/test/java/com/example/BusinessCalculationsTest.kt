@@ -98,6 +98,14 @@ class BusinessCalculationsTest {
   }
 
   @Test
+  fun `admin access code only accepts 61704492`() {
+    assertTrue(PasswordHasher.verifyAdminAccessCode("61704492"))
+    assertFalse(PasswordHasher.verifyAdminAccessCode("12345678"))
+    assertFalse(PasswordHasher.verifyAdminAccessCode("00000"))
+    assertFalse(PasswordHasher.verifyAdminAccessCode(""))
+  }
+
+  @Test
   fun `csv export includes member fields`() {
     val members =
       listOf(
@@ -114,5 +122,153 @@ class BusinessCalculationsTest {
     val csv = BusinessCalculations.buildMembersCsv(members)
     assertTrue(csv.contains("Aminata"))
     assertTrue(csv.contains("Gold"))
+  }
+
+  @Test
+  fun `findInactiveProspects detects prospects without recent activity or pending follow-ups`() {
+    val now = 1_750_000_000_000L
+    val tenDaysAgo = now - (10L * 86_400_000L)
+    val twoDaysAgo = now - (2L * 86_400_000L)
+    val members =
+      listOf(
+        Member(
+          id = 1L,
+          name = "Prospect Inactif",
+          whatsappPhone = "22501010101",
+          country = "Côte d'Ivoire",
+          status = MemberStatus.PROSPECT,
+          packLevel = "Étudiant",
+          registrationDate = tenDaysAgo,
+          lastActivityAt = tenDaysAgo,
+          interestType = com.example.model.InterestType.PRODUITS,
+        ),
+        Member(
+          id = 2L,
+          name = "Prospect Récent",
+          whatsappPhone = "22502020202",
+          country = "Côte d'Ivoire",
+          status = MemberStatus.PROSPECT,
+          packLevel = "Étudiant",
+          registrationDate = twoDaysAgo,
+          lastActivityAt = twoDaysAgo,
+          interestType = com.example.model.InterestType.OPPORTUNITE,
+        ),
+      )
+
+    val inactive = BusinessCalculations.findInactiveProspects(members, emptyList(), emptyList(), now)
+    assertEquals(1, inactive.size)
+    assertEquals("Prospect Inactif", inactive.first().name)
+  }
+
+  @Test
+  fun `daily and monthly commercial reports aggregate revenue, deliveries and interests`() {
+    val now = 1_750_000_000_000L
+    val members =
+      listOf(
+        Member(
+          id = 1L,
+          name = "Mariam",
+          whatsappPhone = "22507000001",
+          country = "Côte d'Ivoire",
+          status = MemberStatus.PROSPECT,
+          packLevel = "Étudiant",
+          registrationDate = now,
+          interestType = com.example.model.InterestType.PRODUITS,
+        ),
+        Member(
+          id = 2L,
+          name = "Issa",
+          whatsappPhone = "22507000002",
+          country = "Sénégal",
+          status = MemberStatus.INSCRIT,
+          packLevel = "Silver",
+          registrationDate = now,
+          interestType = com.example.model.InterestType.OPPORTUNITE,
+        ),
+      )
+    val clients =
+      listOf(
+        com.example.model.Client(
+          id = 1L,
+          memberId = 2L,
+          name = "Issa",
+          whatsappPhone = "22507000002",
+          country = "Sénégal",
+          interestType = com.example.model.InterestType.OPPORTUNITE,
+          createdAt = now,
+          totalOrders = 1,
+          totalSpent = 24_000L,
+        )
+      )
+    val sales =
+      listOf(
+        Sale(
+          id = 1L,
+          memberId = 2L,
+          clientName = "Issa",
+          productName = "Thé Vert",
+          quantity = 2,
+          partnerUnitPrice = 10_000L,
+          sellingUnitPrice = 12_000L,
+          saleDate = now,
+          status = SaleStatus.CONFIRMEE,
+          creditedCommission = 1_200L,
+          creditedCashback = 400L,
+          deliveryStatus = com.example.model.DeliveryStatus.LIVREE,
+          deliveredAt = now,
+        )
+      )
+
+    val daily = BusinessCalculations.computeDailyReport(members, clients, sales, emptyList(), now)
+    assertEquals(2, daily.newProspectsCount)
+    assertEquals(1, daily.productInterestCount)
+    assertEquals(1, daily.opportunityInterestCount)
+    assertEquals(1, daily.convertedClientsCount)
+    assertEquals(1, daily.ordersDeliveredCount)
+    assertEquals(24_000L, daily.confirmedRevenue)
+
+    val formatted = BusinessCalculations.formatReportAsText(daily, "F")
+    assertTrue(formatted.contains("24 000 F"))
+    assertTrue(formatted.contains("Commandes livrées : 1"))
+  }
+
+  @Test
+  fun `ai prompt distinguishes interest types and passes only validated catalog data`() {
+    val state =
+      com.example.ui.MainUiState(
+        isLoading = false,
+        products =
+          listOf(
+            com.example.model.Product(
+              id = 1L,
+              name = "Savon Bambou",
+              category = "Hygiène",
+              partnerPrice = 3_000L,
+              sellingPrice = 3_600L,
+            )
+          ),
+        packs =
+          listOf(
+            com.example.model.MembershipPack(id = "silver", name = "Silver", amount = 120_000L)
+          ),
+      )
+
+    val oppPrompt =
+      com.example.data.ai.AiPromptBuilder.buildPrompt(
+        request =
+          com.example.data.ai.AiRequest(
+            taskType = com.example.model.AiTaskType.WHATSAPP_MESSAGE,
+            interestType = com.example.model.InterestType.OPPORTUNITE,
+          ),
+        state = state,
+      )
+    assertTrue(oppPrompt.contains("Opportunité commerciale"))
+    assertTrue(oppPrompt.contains("Savon Bambou"))
+    assertTrue(oppPrompt.contains("3 600 F"))
+    assertTrue(oppPrompt.contains("Silver"))
+    assertTrue(oppPrompt.contains("120 000 F"))
+    assertTrue(
+      com.example.data.ai.AiPromptBuilder.SYSTEM_INSTRUCTION_TEXT.contains("NE JAMAIS inventer")
+    )
   }
 }

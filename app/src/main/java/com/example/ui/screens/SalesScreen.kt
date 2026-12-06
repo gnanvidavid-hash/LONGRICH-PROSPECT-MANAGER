@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -59,6 +60,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.model.DeliveryStatus
 import com.example.model.Product
 import com.example.model.Sale
 import com.example.model.SaleStatus
@@ -67,6 +69,7 @@ import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.StatusDanger
+import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.util.BusinessCalculations
@@ -78,6 +81,7 @@ fun SalesScreen(
   uiState: MainUiState,
   onSaveSale: (Sale) -> Unit,
   onConfirmSale: (Long) -> Unit,
+  onMarkSaleDelivered: (Long) -> Unit,
   onCancelSale: (Long) -> Unit,
   onDeleteSale: (Long) -> Unit,
   onRequestWithdrawal: (Long, String) -> Unit,
@@ -205,6 +209,7 @@ fun SalesScreen(
                   sale = sale,
                   currencySymbol = settings.currencySymbol,
                   onConfirmClick = { confirmingSale = sale },
+                  onMarkDeliveredClick = { onMarkSaleDelivered(sale.id) },
                   onCancelClick = { onCancelSale(sale.id) },
                   onEdit = {
                     editingSale = sale
@@ -540,6 +545,7 @@ private fun SaleCard(
   sale: Sale,
   currencySymbol: String,
   onConfirmClick: () -> Unit,
+  onMarkDeliveredClick: () -> Unit,
   onCancelClick: () -> Unit,
   onEdit: () -> Unit,
   onDelete: () -> Unit,
@@ -551,6 +557,14 @@ private fun SaleCard(
       SaleStatus.EN_ATTENTE -> StatusWarning.copy(alpha = 0.16f) to StatusWarning
       SaleStatus.CONFIRMEE -> StatusSuccess.copy(alpha = 0.16f) to StatusSuccess
       SaleStatus.ANNULEE -> StatusDanger.copy(alpha = 0.15f) to StatusDanger
+    }
+
+  val (deliveryBg, deliveryFg) =
+    when (sale.deliveryStatus) {
+      DeliveryStatus.EN_PREPARATION ->
+        MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+      DeliveryStatus.EN_COURS -> StatusInfo.copy(alpha = 0.16f) to StatusInfo
+      DeliveryStatus.LIVREE -> StatusSuccess.copy(alpha = 0.16f) to StatusSuccess
     }
 
   Card(
@@ -579,7 +593,19 @@ private fun SaleCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        StatusPill(text = sale.status.label, containerColor = pillBg, contentColor = pillFg)
+        Column(
+          horizontalAlignment = Alignment.End,
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          StatusPill(text = sale.status.label, containerColor = pillBg, contentColor = pillFg)
+          if (sale.status != SaleStatus.ANNULEE) {
+            StatusPill(
+              text = sale.deliveryStatus.label,
+              containerColor = deliveryBg,
+              contentColor = deliveryFg,
+            )
+          }
+        }
       }
 
       Row(
@@ -605,6 +631,17 @@ private fun SaleCard(
           style = MaterialTheme.typography.labelMedium,
           color = StatusSuccess,
         )
+      }
+
+      if (sale.status != SaleStatus.ANNULEE && sale.deliveryStatus != DeliveryStatus.LIVREE) {
+        OutlinedButton(
+          onClick = onMarkDeliveredClick,
+          modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("sale_mark_delivered_${sale.id}"),
+        ) {
+          Icon(Icons.Filled.LocalShipping, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Marquer comme livrée")
+        }
       }
 
       Row(

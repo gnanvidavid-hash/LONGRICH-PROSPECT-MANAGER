@@ -12,10 +12,24 @@ enum class MemberStatus(val label: String) {
 }
 
 @Serializable
+enum class InterestType(val label: String) {
+  PRODUITS("Produits"),
+  OPPORTUNITE("Opportunité commerciale"),
+  LES_DEUX("Produits & Opportunité"),
+}
+
+@Serializable
 enum class SaleStatus(val label: String) {
   EN_ATTENTE("En attente"),
   CONFIRMEE("Confirmée"),
   ANNULEE("Annulée"),
+}
+
+@Serializable
+enum class DeliveryStatus(val label: String) {
+  EN_PREPARATION("En préparation"),
+  EN_COURS("En cours de livraison"),
+  LIVREE("Livrée"),
 }
 
 @Serializable
@@ -41,6 +55,20 @@ enum class MemberSortOrder(val label: String) {
 }
 
 @Serializable
+enum class AiTaskType(val label: String, val shortHint: String) {
+  WHATSAPP_MESSAGE("Message WhatsApp", "Rédiger un message professionnel WhatsApp"),
+  SOCIAL_POST("Prospection Facebook & TikTok", "Publication ou accroche sociale"),
+  COMMERCIAL_PITCH("Présentation commerciale", "Argumentaire structuré validé"),
+  OBJECTION_HANDLER("Réponse aux objections", "Répondre avec tact et faits validés"),
+  WELCOME_MESSAGE("Message de bienvenue", "Accueil nouveau client ou partenaire"),
+  FOLLOW_UP_MESSAGE("Message de relance", "Relance personnalisée selon le profil"),
+  CONVERSION_PLAN("Plan de conversion", "Transformer un prospect en client/partenaire"),
+  PROSPECTION_STRATEGY("Stratégie de prospection", "Plan d'action adapté à votre réseau"),
+  VIDEO_SCRIPT("Script vidéo commercial", "Script court pour TikTok, Reels ou statut"),
+  PERFORMANCE_ANALYSIS("Analyse des performances", "Diagnostic de vos chiffres actuels"),
+}
+
+@Serializable
 data class MembershipPack(
   val id: String,
   val name: String,
@@ -58,6 +86,7 @@ data class MessageTemplate(
 @Serializable
 data class AppSettings(
   val displayName: String = "Partenaire Longrich",
+  val userCountry: String = "",
   val currencySymbol: String = "F",
   val commissionRate: Double = 5.0,
   val cashbackRate: Double = 2.0,
@@ -78,6 +107,22 @@ data class Member(
   val packLevel: String,
   val registrationDate: Long,
   val sponsorId: Long? = null,
+  val notes: String = "",
+  val interestType: InterestType = InterestType.PRODUITS,
+  val lastActivityAt: Long = registrationDate,
+)
+
+@Serializable
+data class Client(
+  val id: Long = 0,
+  val memberId: Long? = null,
+  val name: String,
+  val whatsappPhone: String,
+  val country: String,
+  val interestType: InterestType = InterestType.PRODUITS,
+  val createdAt: Long = System.currentTimeMillis(),
+  val totalOrders: Int = 0,
+  val totalSpent: Long = 0L,
   val notes: String = "",
 )
 
@@ -105,6 +150,8 @@ data class Sale(
   val status: SaleStatus,
   val creditedCommission: Long = 0L,
   val creditedCashback: Long = 0L,
+  val deliveryStatus: DeliveryStatus = DeliveryStatus.EN_PREPARATION,
+  val deliveredAt: Long? = null,
 )
 
 @Serializable
@@ -140,7 +187,7 @@ data class ActivityLog(
 
 @Serializable
 data class BackupSnapshot(
-  val schemaVersion: Int = 1,
+  val schemaVersion: Int = 2,
   val exportedAt: Long,
   val settings: AppSettings,
   val countries: List<String>,
@@ -148,6 +195,7 @@ data class BackupSnapshot(
   val categories: List<String>,
   val templates: List<MessageTemplate>,
   val members: List<Member>,
+  val clients: List<Client> = emptyList(),
   val products: List<Product>,
   val sales: List<Sale>,
   val withdrawals: List<Withdrawal>,

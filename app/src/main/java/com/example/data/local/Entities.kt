@@ -3,7 +3,10 @@ package com.example.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.model.ActivityLog
+import com.example.model.Client
+import com.example.model.DeliveryStatus
 import com.example.model.FollowUp
+import com.example.model.InterestType
 import com.example.model.Member
 import com.example.model.MemberStatus
 import com.example.model.Product
@@ -23,6 +26,8 @@ data class MemberEntity(
   val registrationDate: Long,
   val sponsorId: Long? = null,
   val notes: String = "",
+  val interestType: String = InterestType.PRODUITS.name,
+  val lastActivityAt: Long = registrationDate,
 ) {
   fun toDomain(): Member =
     Member(
@@ -35,6 +40,9 @@ data class MemberEntity(
       registrationDate = registrationDate,
       sponsorId = sponsorId,
       notes = notes,
+      interestType =
+        runCatching { InterestType.valueOf(interestType) }.getOrDefault(InterestType.PRODUITS),
+      lastActivityAt = lastActivityAt,
     )
 
   companion object {
@@ -49,6 +57,53 @@ data class MemberEntity(
         registrationDate = m.registrationDate,
         sponsorId = m.sponsorId,
         notes = m.notes,
+        interestType = m.interestType.name,
+        lastActivityAt = m.lastActivityAt,
+      )
+  }
+}
+
+@Entity(tableName = "clients")
+data class ClientEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val memberId: Long? = null,
+  val name: String,
+  val whatsappPhone: String,
+  val country: String,
+  val interestType: String = InterestType.PRODUITS.name,
+  val createdAt: Long = System.currentTimeMillis(),
+  val totalOrders: Int = 0,
+  val totalSpent: Long = 0L,
+  val notes: String = "",
+) {
+  fun toDomain(): Client =
+    Client(
+      id = id,
+      memberId = memberId,
+      name = name,
+      whatsappPhone = whatsappPhone,
+      country = country,
+      interestType =
+        runCatching { InterestType.valueOf(interestType) }.getOrDefault(InterestType.PRODUITS),
+      createdAt = createdAt,
+      totalOrders = totalOrders,
+      totalSpent = totalSpent,
+      notes = notes,
+    )
+
+  companion object {
+    fun fromDomain(c: Client): ClientEntity =
+      ClientEntity(
+        id = c.id,
+        memberId = c.memberId,
+        name = c.name,
+        whatsappPhone = c.whatsappPhone,
+        country = c.country,
+        interestType = c.interestType.name,
+        createdAt = c.createdAt,
+        totalOrders = c.totalOrders,
+        totalSpent = c.totalSpent,
+        notes = c.notes,
       )
   }
 }
@@ -99,6 +154,8 @@ data class SaleEntity(
   val status: String,
   val creditedCommission: Long = 0L,
   val creditedCashback: Long = 0L,
+  val deliveryStatus: String = DeliveryStatus.EN_PREPARATION.name,
+  val deliveredAt: Long? = null,
 ) {
   fun toDomain(): Sale =
     Sale(
@@ -114,6 +171,10 @@ data class SaleEntity(
       status = runCatching { SaleStatus.valueOf(status) }.getOrDefault(SaleStatus.EN_ATTENTE),
       creditedCommission = creditedCommission,
       creditedCashback = creditedCashback,
+      deliveryStatus =
+        runCatching { DeliveryStatus.valueOf(deliveryStatus) }
+          .getOrDefault(DeliveryStatus.EN_PREPARATION),
+      deliveredAt = deliveredAt,
     )
 
   companion object {
@@ -131,6 +192,8 @@ data class SaleEntity(
         status = s.status.name,
         creditedCommission = s.creditedCommission,
         creditedCashback = s.creditedCashback,
+        deliveryStatus = s.deliveryStatus.name,
+        deliveredAt = s.deliveredAt,
       )
   }
 }

@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,31 +13,54 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Spa
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Pin
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.PasswordField
@@ -43,13 +68,49 @@ import com.example.ui.components.PasswordField
 @Composable
 fun LoginScreen(
   hasPassword: Boolean,
+  hasPin: Boolean,
+  displayName: String,
   authError: String?,
-  onCreatePassword: (password: String, confirm: String) -> Unit,
-  onLogin: (password: String) -> Unit,
+  forgotPasswordError: String?,
+  onCreateAccount:
+    (
+      country: String,
+      lastName: String,
+      firstName: String,
+      password: String,
+      confirmPassword: String,
+      pin: String,
+      confirmPin: String,
+    ) -> Unit,
+  onSetupMissingPin: (pin: String, confirmPin: String) -> Unit,
+  onUnlockWithPin: (pin: String) -> Unit,
+  onLoginWithPassword: (password: String) -> Unit,
+  onResetForgottenPassword:
+    (
+      lastName: String,
+      firstName: String,
+      country: String,
+      pin: String,
+      newPassword: String,
+      confirmNewPassword: String,
+      onSuccess: () -> Unit,
+    ) -> Unit,
   onClearError: () -> Unit,
+  onClearForgotPasswordError: () -> Unit,
 ) {
+  var country by rememberSaveable { mutableStateOf("") }
+  var countryConfirmed by rememberSaveable { mutableStateOf(false) }
+  var localCountryError by rememberSaveable { mutableStateOf<String?>(null) }
+
+  var lastName by rememberSaveable { mutableStateOf("") }
+  var firstName by rememberSaveable { mutableStateOf("") }
   var password by rememberSaveable { mutableStateOf("") }
   var confirmPassword by rememberSaveable { mutableStateOf("") }
+  var pin by rememberSaveable { mutableStateOf("") }
+  var confirmPin by rememberSaveable { mutableStateOf("") }
+  var pinVisible by rememberSaveable { mutableStateOf(false) }
+  var usePasswordMode by rememberSaveable { mutableStateOf(false) }
+  var showForgotDialog by remember { mutableStateOf(false) }
 
   Box(
     modifier =
@@ -74,7 +135,7 @@ fun LoginScreen(
           .verticalScroll(rememberScrollState())
           .padding(24.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(20.dp),
+      verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
       Surface(
         shape = RoundedCornerShape(24.dp),
@@ -82,25 +143,37 @@ fun LoginScreen(
         shadowElevation = 6.dp,
       ) {
         Icon(
-          imageVector = if (hasPassword) Icons.Filled.Lock else Icons.Filled.Spa,
-          contentDescription = "Longrich Pro",
+          imageVector =
+            when {
+              usePasswordMode -> Icons.AutoMirrored.Filled.Login
+              !hasPassword && !countryConfirmed -> Icons.Filled.Public
+              !hasPassword -> Icons.Filled.PersonAdd
+              !hasPin -> Icons.Filled.Pin
+              else -> Icons.Filled.Lock
+            },
+          contentDescription = "Prospect Manager",
           tint = MaterialTheme.colorScheme.onPrimary,
-          modifier = Modifier.padding(18.dp).size(40.dp),
+          modifier = Modifier.padding(16.dp).size(36.dp),
         )
       }
 
       Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-          text = "Longrich Pro",
+          text = "Prospect Manager",
           style = MaterialTheme.typography.displaySmall,
           color = MaterialTheme.colorScheme.primary,
           textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
           text =
-            if (hasPassword) "Espace privé du propriétaire — hors ligne"
-            else "Première ouverture : créez votre mot de passe privé",
+            when {
+              usePasswordMode -> "Connectez-vous à votre compte"
+              !hasPassword && !countryConfirmed -> "Indiquez votre pays avant de créer votre compte"
+              !hasPassword -> "Créez votre compte personnel"
+              !hasPin -> "Définissez votre code PIN à 5 chiffres"
+              else -> "Bonjour $displayName • Déverrouillez avec votre PIN"
+            },
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           textAlign = TextAlign.Center,
@@ -112,75 +185,781 @@ fun LoginScreen(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
       ) {
-        Column(
-          modifier = Modifier.fillMaxWidth().padding(20.dp),
-          verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-          Text(
-            text = if (hasPassword) "Connexion" else "Créer votre mot de passe",
-            style = MaterialTheme.typography.titleLarge,
-          )
-
-          PasswordField(
-            value = password,
-            onValueChange = {
-              password = it
-              if (authError != null) onClearError()
-            },
-            label = if (hasPassword) "Mot de passe" else "Nouveau mot de passe (min. 4 car.)",
-            fieldTestTag = "login_password_input",
-            toggleTestTag = "login_password_toggle",
-            isError = authError != null,
-            errorText = if (hasPassword) authError else null,
-            imeAction = if (hasPassword) ImeAction.Done else ImeAction.Next,
-            onDone = {
-              if (hasPassword) onLogin(password)
-            },
-          )
-
-          if (!hasPassword) {
-            PasswordField(
-              value = confirmPassword,
-              onValueChange = {
-                confirmPassword = it
+        when {
+          usePasswordMode -> {
+            PasswordLoginCardContent(
+              hasPassword = hasPassword,
+              hasPin = hasPin,
+              password = password,
+              authError = authError,
+              onPasswordChange = {
+                password = it
                 if (authError != null) onClearError()
               },
-              label = "Confirmer le mot de passe",
-              fieldTestTag = "login_confirm_password_input",
-              toggleTestTag = "login_confirm_password_toggle",
-              isError = authError != null,
-              errorText = authError,
-              imeAction = ImeAction.Done,
-              onDone = { onCreatePassword(password, confirmPassword) },
+              onLogin = { onLoginWithPassword(password) },
+              onOpenForgotPassword = {
+                onClearForgotPasswordError()
+                showForgotDialog = true
+              },
+              onBack = {
+                usePasswordMode = false
+                password = ""
+                onClearError()
+              },
             )
           }
 
-          Button(
-            onClick = {
-              if (hasPassword) onLogin(password)
-              else onCreatePassword(password, confirmPassword)
-            },
-            modifier =
-              Modifier.fillMaxWidth()
-                .height(52.dp)
-                .minimumInteractiveComponentSize()
-                .testTag("login_submit_button"),
-            shape = RoundedCornerShape(14.dp),
-          ) {
-            Text(
-              text = if (hasPassword) "Déverrouiller" else "Enregistrer et commencer",
-              style = MaterialTheme.typography.labelLarge,
-            )
+          !hasPassword && !countryConfirmed -> {
+            // Mandatory Step 1: Every user writes their country before creating their account
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(20.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Text(text = "Votre pays", style = MaterialTheme.typography.titleLarge)
+              Text(
+                text = "Avant de créer votre compte, veuillez écrire le nom de votre pays.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+
+              OutlinedTextField(
+                value = country,
+                onValueChange = {
+                  country = it
+                  localCountryError = null
+                  if (authError != null) onClearError()
+                },
+                label = { Text("Écrivez votre pays *") },
+                placeholder = { Text("Ex : Côte d'Ivoire, Bénin, Sénégal...") },
+                leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null) },
+                singleLine = true,
+                isError = localCountryError != null,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                modifier = Modifier.fillMaxWidth().testTag("register_country_input"),
+              )
+
+              if (localCountryError != null) {
+                Text(
+                  text = localCountryError!!,
+                  color = MaterialTheme.colorScheme.error,
+                  style = MaterialTheme.typography.bodySmall,
+                )
+              }
+
+              Button(
+                onClick = {
+                  if (country.isBlank()) {
+                    localCountryError = "Veuillez écrire votre pays pour continuer."
+                  } else {
+                    localCountryError = null
+                    countryConfirmed = true
+                    onClearError()
+                  }
+                },
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .height(50.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("register_country_continue_btn"),
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Text("Continuer", style = MaterialTheme.typography.labelLarge)
+              }
+
+              HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+              OutlinedButton(
+                onClick = {
+                  usePasswordMode = true
+                  onClearError()
+                },
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .height(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("switch_to_login_button"),
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.Login,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Se connecter", style = MaterialTheme.typography.labelLarge)
+              }
+            }
           }
 
-          Text(
-            text =
-              "Toutes vos données restent stockées localement sur votre téléphone. Pensez à faire des sauvegardes JSON depuis l'espace administratif.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+          !hasPassword -> {
+            // Step 2: Account registration with confirmed country
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(20.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Text(text = "Créer un compte", style = MaterialTheme.typography.titleLarge)
+
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Public,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                      text = "Pays : ${country.trim()}",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                  }
+                  TextButton(
+                    onClick = { countryConfirmed = false },
+                    modifier = Modifier.testTag("register_edit_country_btn"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Edit,
+                      contentDescription = "Modifier le pays",
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Modifier")
+                  }
+                }
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                OutlinedTextField(
+                  value = lastName,
+                  onValueChange = {
+                    lastName = it
+                    if (authError != null) onClearError()
+                  },
+                  label = { Text("Nom *") },
+                  singleLine = true,
+                  keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                  modifier = Modifier.weight(1f).testTag("register_lastname_input"),
+                )
+                OutlinedTextField(
+                  value = firstName,
+                  onValueChange = {
+                    firstName = it
+                    if (authError != null) onClearError()
+                  },
+                  label = { Text("Prénom *") },
+                  singleLine = true,
+                  keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                  modifier = Modifier.weight(1f).testTag("register_firstname_input"),
+                )
+              }
+
+              PasswordField(
+                value = password,
+                onValueChange = {
+                  password = it
+                  if (authError != null) onClearError()
+                },
+                label = "Mot de passe (min. 4 car.) *",
+                fieldTestTag = "login_password_input",
+                toggleTestTag = "login_password_toggle",
+                imeAction = ImeAction.Next,
+              )
+
+              PasswordField(
+                value = confirmPassword,
+                onValueChange = {
+                  confirmPassword = it
+                  if (authError != null) onClearError()
+                },
+                label = "Reconfirmer le mot de passe *",
+                fieldTestTag = "login_confirm_password_input",
+                toggleTestTag = "login_confirm_password_toggle",
+                imeAction = ImeAction.Next,
+              )
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                OutlinedTextField(
+                  value = pin,
+                  onValueChange = { raw ->
+                    pin = raw.filter { it.isDigit() }.take(5)
+                    if (authError != null) onClearError()
+                  },
+                  label = { Text("Code PIN (5 chiffres) *") },
+                  singleLine = true,
+                  visualTransformation =
+                    if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                  keyboardOptions =
+                    KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Next),
+                  trailingIcon = {
+                    IconButton(onClick = { pinVisible = !pinVisible }) {
+                      Icon(
+                        imageVector =
+                          if (pinVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = "Afficher/Masquer PIN",
+                      )
+                    }
+                  },
+                  modifier = Modifier.weight(1f).testTag("register_pin_input"),
+                )
+
+                OutlinedTextField(
+                  value = confirmPin,
+                  onValueChange = { raw ->
+                    confirmPin = raw.filter { it.isDigit() }.take(5)
+                    if (authError != null) onClearError()
+                  },
+                  label = { Text("Confirmer PIN *") },
+                  singleLine = true,
+                  visualTransformation =
+                    if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                  keyboardOptions =
+                    KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                  modifier = Modifier.weight(1f).testTag("register_confirm_pin_input"),
+                )
+              }
+
+              if (authError != null) {
+                Text(
+                  text = authError,
+                  color = MaterialTheme.colorScheme.error,
+                  style = MaterialTheme.typography.bodySmall,
+                )
+              }
+
+              Button(
+                onClick = {
+                  onCreateAccount(
+                    country,
+                    lastName,
+                    firstName,
+                    password,
+                    confirmPassword,
+                    pin,
+                    confirmPin,
+                  )
+                },
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .height(52.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("login_submit_button"),
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Text(text = "Créer mon compte", style = MaterialTheme.typography.labelLarge)
+              }
+
+              OutlinedButton(
+                onClick = {
+                  usePasswordMode = true
+                  onClearError()
+                },
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .height(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("switch_to_login_button"),
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.Login,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Se connecter", style = MaterialTheme.typography.labelLarge)
+              }
+            }
+          }
+
+          !hasPin -> {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(20.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Text(text = "Configurer le code PIN", style = MaterialTheme.typography.titleLarge)
+              OutlinedTextField(
+                value = pin,
+                onValueChange = { raw ->
+                  pin = raw.filter { it.isDigit() }.take(5)
+                  if (authError != null) onClearError()
+                },
+                label = { Text("Code PIN (5 chiffres) *") },
+                singleLine = true,
+                visualTransformation =
+                  if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                modifier = Modifier.fillMaxWidth().testTag("setup_pin_input"),
+              )
+              OutlinedTextField(
+                value = confirmPin,
+                onValueChange = { raw ->
+                  confirmPin = raw.filter { it.isDigit() }.take(5)
+                  if (authError != null) onClearError()
+                },
+                label = { Text("Confirmer le code PIN *") },
+                singleLine = true,
+                visualTransformation =
+                  if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                modifier = Modifier.fillMaxWidth().testTag("setup_confirm_pin_input"),
+              )
+              if (authError != null) {
+                Text(
+                  text = authError,
+                  color = MaterialTheme.colorScheme.error,
+                  style = MaterialTheme.typography.bodySmall,
+                )
+              }
+              Button(
+                onClick = { onSetupMissingPin(pin, confirmPin) },
+                modifier = Modifier.fillMaxWidth().height(50.dp).minimumInteractiveComponentSize(),
+              ) {
+                Text("Enregistrer le code PIN")
+              }
+              OutlinedButton(
+                onClick = {
+                  usePasswordMode = true
+                  onClearError()
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp).minimumInteractiveComponentSize(),
+              ) {
+                Text("Se connecter")
+              }
+            }
+          }
+
+          else -> {
+            // 5-digit PIN unlock pad
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(20.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(text = "Code PIN (5 chiffres)", style = MaterialTheme.typography.titleMedium)
+                IconButton(onClick = { pinVisible = !pinVisible }) {
+                  Icon(
+                    imageVector =
+                      if (pinVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    contentDescription = "Afficher/Masquer le PIN",
+                  )
+                }
+              }
+
+              // 5 PIN indicator boxes
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                repeat(5) { index ->
+                  val filled = index < pin.length
+                  Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color =
+                      if (filled) MaterialTheme.colorScheme.primaryContainer
+                      else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    border =
+                      BorderStroke(
+                        1.5.dp,
+                        if (filled) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline,
+                      ),
+                    modifier = Modifier.size(48.dp),
+                  ) {
+                    Box(contentAlignment = Alignment.Center) {
+                      if (filled) {
+                        if (pinVisible) {
+                          Text(
+                            text = pin[index].toString(),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                          )
+                        } else {
+                          Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(12.dp),
+                          ) {}
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+
+              if (authError != null) {
+                Text(
+                  text = authError,
+                  color = MaterialTheme.colorScheme.error,
+                  style = MaterialTheme.typography.bodySmall,
+                  textAlign = TextAlign.Center,
+                )
+              }
+
+              val rows =
+                listOf(
+                  listOf("1", "2", "3"),
+                  listOf("4", "5", "6"),
+                  listOf("7", "8", "9"),
+                )
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows.forEach { rowDigits ->
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    rowDigits.forEach { digit ->
+                      FilledTonalButton(
+                        onClick = {
+                          if (pin.length < 5) {
+                            val updated = pin + digit
+                            pin = updated
+                            if (authError != null) onClearError()
+                            if (updated.length == 5) {
+                              onUnlockWithPin(updated)
+                              pin = ""
+                            }
+                          }
+                        },
+                        modifier =
+                          Modifier.weight(1f).height(54.dp).testTag("pin_key_$digit"),
+                        shape = RoundedCornerShape(14.dp),
+                      ) {
+                        Text(text = digit, style = MaterialTheme.typography.titleLarge)
+                      }
+                    }
+                  }
+                }
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  FilledTonalButton(
+                    onClick = {
+                      if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                      if (authError != null) onClearError()
+                    },
+                    modifier = Modifier.weight(1f).height(54.dp).testTag("pin_key_backspace"),
+                    shape = RoundedCornerShape(14.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Filled.Backspace,
+                      contentDescription = "Effacer",
+                    )
+                  }
+                  FilledTonalButton(
+                    onClick = {
+                      if (pin.length < 5) {
+                        val updated = pin + "0"
+                        pin = updated
+                        if (authError != null) onClearError()
+                        if (updated.length == 5) {
+                          onUnlockWithPin(updated)
+                          pin = ""
+                        }
+                      }
+                    },
+                    modifier = Modifier.weight(1f).height(54.dp).testTag("pin_key_0"),
+                    shape = RoundedCornerShape(14.dp),
+                  ) {
+                    Text(text = "0", style = MaterialTheme.typography.titleLarge)
+                  }
+                  Button(
+                    onClick = {
+                      onUnlockWithPin(pin)
+                      pin = ""
+                    },
+                    enabled = pin.length == 5,
+                    modifier = Modifier.weight(1f).height(54.dp).testTag("pin_key_submit"),
+                    shape = RoundedCornerShape(14.dp),
+                  ) {
+                    Icon(imageVector = Icons.Filled.Check, contentDescription = "Valider")
+                  }
+                }
+              }
+
+              OutlinedButton(
+                onClick = {
+                  usePasswordMode = true
+                  pin = ""
+                  onClearError()
+                },
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("switch_to_password_btn"),
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.Login,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Se connecter (Mot de passe / Admin)")
+              }
+
+              TextButton(
+                onClick = {
+                  onClearForgotPasswordError()
+                  showForgotDialog = true
+                },
+                modifier = Modifier.testTag("pin_forgot_password_button"),
+              ) {
+                Text("Mot de passe oublié ?")
+              }
+            }
+          }
         }
+      }
+
+      Text(
+        text = "Verrouillage automatique actif après 5 minutes d'inactivité.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+      )
+    }
+  }
+
+  if (showForgotDialog) {
+    ForgotPasswordDialog(
+      hasPin = hasPin,
+      errorText = forgotPasswordError,
+      onDismiss = {
+        onClearForgotPasswordError()
+        showForgotDialog = false
+      },
+      onClearError = onClearForgotPasswordError,
+      onSubmit = { lName, fName, ctry, pCode, newPass, confPass ->
+        onResetForgottenPassword(lName, fName, ctry, pCode, newPass, confPass) {
+          showForgotDialog = false
+        }
+      },
+    )
+  }
+}
+
+@Composable
+private fun PasswordLoginCardContent(
+  hasPassword: Boolean,
+  hasPin: Boolean,
+  password: String,
+  authError: String?,
+  onPasswordChange: (String) -> Unit,
+  onLogin: () -> Unit,
+  onOpenForgotPassword: () -> Unit,
+  onBack: () -> Unit,
+) {
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(20.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Text(text = "Se connecter", style = MaterialTheme.typography.titleLarge)
+    PasswordField(
+      value = password,
+      onValueChange = onPasswordChange,
+      label = "Mot de passe du compte (ou code admin)",
+      fieldTestTag = "login_password_input",
+      toggleTestTag = "login_password_toggle",
+      isError = authError != null,
+      errorText = authError,
+      imeAction = ImeAction.Done,
+      onDone = onLogin,
+    )
+    Button(
+      onClick = onLogin,
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(50.dp)
+          .minimumInteractiveComponentSize()
+          .testTag("login_submit_button"),
+      shape = RoundedCornerShape(14.dp),
+    ) {
+      Icon(
+        imageVector = Icons.AutoMirrored.Filled.Login,
+        contentDescription = null,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(modifier = Modifier.width(8.dp))
+      Text("Se connecter", style = MaterialTheme.typography.labelLarge)
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      if (hasPassword) {
+        TextButton(
+          onClick = onOpenForgotPassword,
+          modifier = Modifier.testTag("forgot_password_button"),
+        ) {
+          Text("Mot de passe oublié ?")
+        }
+      } else {
+        Spacer(modifier = Modifier.width(1.dp))
+      }
+
+      TextButton(
+        onClick = onBack,
+        modifier = Modifier.testTag("back_from_password_login_btn"),
+      ) {
+        Text(
+          when {
+            !hasPassword -> "Créer un compte"
+            hasPin -> "Code PIN (5 chiffres)"
+            else -> "Configurer le PIN"
+          }
+        )
       }
     }
   }
+}
+
+@Composable
+private fun ForgotPasswordDialog(
+  hasPin: Boolean,
+  errorText: String?,
+  onDismiss: () -> Unit,
+  onClearError: () -> Unit,
+  onSubmit:
+    (
+      lastName: String,
+      firstName: String,
+      country: String,
+      pin: String,
+      newPassword: String,
+      confirmNewPassword: String,
+    ) -> Unit,
+) {
+  var lastName by remember { mutableStateOf("") }
+  var firstName by remember { mutableStateOf("") }
+  var country by remember { mutableStateOf("") }
+  var pin by remember { mutableStateOf("") }
+  var newPassword by remember { mutableStateOf("") }
+  var confirmPassword by remember { mutableStateOf("") }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Mot de passe oublié") },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(
+          text =
+            "Confirmez votre identité (Nom, Prénom, Pays${if (hasPin) " et Code PIN à 5 chiffres" else ""}) pour définir un nouveau mot de passe.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+          value = lastName,
+          onValueChange = {
+            lastName = it
+            if (errorText != null) onClearError()
+          },
+          label = { Text("Nom *") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("forgot_lastname_input"),
+        )
+        OutlinedTextField(
+          value = firstName,
+          onValueChange = {
+            firstName = it
+            if (errorText != null) onClearError()
+          },
+          label = { Text("Prénom *") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("forgot_firstname_input"),
+        )
+        OutlinedTextField(
+          value = country,
+          onValueChange = {
+            country = it
+            if (errorText != null) onClearError()
+          },
+          label = { Text("Pays *") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("forgot_country_input"),
+        )
+        if (hasPin) {
+          OutlinedTextField(
+            value = pin,
+            onValueChange = { raw ->
+              pin = raw.filter { it.isDigit() }.take(5)
+              if (errorText != null) onClearError()
+            },
+            label = { Text("Code PIN (5 chiffres) *") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            modifier = Modifier.fillMaxWidth().testTag("forgot_pin_input"),
+          )
+        }
+        PasswordField(
+          value = newPassword,
+          onValueChange = {
+            newPassword = it
+            if (errorText != null) onClearError()
+          },
+          label = "Nouveau mot de passe (min. 4 car.) *",
+          fieldTestTag = "forgot_new_password_input",
+          toggleTestTag = "forgot_new_password_toggle",
+          imeAction = ImeAction.Next,
+        )
+        PasswordField(
+          value = confirmPassword,
+          onValueChange = {
+            confirmPassword = it
+            if (errorText != null) onClearError()
+          },
+          label = "Confirmer le nouveau mot de passe *",
+          fieldTestTag = "forgot_confirm_password_input",
+          toggleTestTag = "forgot_confirm_password_toggle",
+          imeAction = ImeAction.Done,
+        )
+        if (errorText != null) {
+          Text(
+            text = errorText,
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onSubmit(lastName, firstName, country, pin, newPassword, confirmPassword) },
+        modifier = Modifier.testTag("forgot_submit_button"),
+      ) {
+        Text("Réinitialiser")
+      }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
+  )
 }
