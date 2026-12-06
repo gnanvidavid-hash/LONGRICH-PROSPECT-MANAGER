@@ -9,8 +9,10 @@ import com.example.data.ai.AiRequest
 import com.example.data.ai.FirebaseAiRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.PreferencesStore
+import com.example.data.repository.AuthLoginResult
 import com.example.data.repository.BusinessDataSource
 import com.example.data.repository.LocalBusinessRepository
+import com.example.data.repository.PinLoginResult
 import com.example.model.ActivityLog
 import com.example.model.AppSettings
 import com.example.model.Client
@@ -26,6 +28,7 @@ import com.example.model.Product
 import com.example.model.ReminderReason
 import com.example.model.Sale
 import com.example.model.ThemeMode
+import com.example.model.UserProfileSummary
 import com.example.model.Withdrawal
 import com.example.util.BusinessCalculations
 import com.example.util.CommercialReport
@@ -48,6 +51,9 @@ data class MainUiState(
   val isLoading: Boolean = true,
   val hasPassword: Boolean = false,
   val hasPin: Boolean = false,
+  val savedUsers: List<UserProfileSummary> = emptyList(),
+  val activeUser: UserProfileSummary? = null,
+  val isSessionConnected: Boolean = false,
   val isAuthenticated: Boolean = false,
   val isAdminTabVisible: Boolean = false,
   val isAdminUnlocked: Boolean = false,
@@ -89,7 +95,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       preferencesStore = PreferencesStore(application),
     )
 
-  private val aiRepository: AiRepository = FirebaseAiRepository()
+  private val aiRepository: AiRepository = FirebaseAiRepository(application)
   private var aiJob: Job? = null
 
   private val _aiState = MutableStateFlow<AiAssistantUiState>(AiAssistantUiState.Idle)
@@ -115,10 +121,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private data class AuthFlags(
     val hasPassword: Boolean,
     val hasPin: Boolean,
+    val savedUsers: List<UserProfileSummary>,
+    val activeUser: UserProfileSummary?,
+    val isSessionConnected: Boolean,
     val isAuthenticated: Boolean,
     val isAdminTabVisible: Boolean,
     val isAdminUnlocked: Boolean,
   )
+
+  private val userSessionFlow =
+    combine(
+      repository.savedUsers,
+      repository.activeUser,
+      repository.isSessionConnected,
+    ) { users, active, connected ->
+      Triple(users, active, connected)
+    }
+
+  private val authFlagsFlow =
+    combine(
+      repository.hasPassword,
+      repository.hasPin,
+      _isAuthenticated,
+      _isAdminTabVisible,
+      _isAdminUnlocked,
+    ) { hasPass, hasPin, isAuth, adminTab, adminUnlocked ->
+      AuthFlags(
+        hasPassword = hasPass,
+        hasPin = hasPin,
+        savedUsers = emptyList(),
+        activeUser = null,
+        isSessionConnected = false,
+        isAuthenticated = isAuth,
+        isAdminTabVisible = adminTab,
+        isAdminUnlocked = adminUnlocked,
+      )
+    }.combine(userSessionFlow) { base, (users, active, connected) ->
+      base.copy(
+        savedUsers = users,
+        activeUser = active,
+        isSessionConnected = connected,
+      )
+    }
 
   private data class CoreConfig(
     val settings: AppSettings,
@@ -139,16 +183,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val activityLogs: List<ActivityLog>,
   )
 
-  private val authFlagsFlow =
-    combine(
-      repository.hasPassword,
-      repository.hasPin,
-      _isAuthenticated,
-      _isAdminTabVisible,
-      _isAdminUnlocked,
-    ) { hasPass, hasPin, isAuth, adminTab, adminUnlocked ->
-      AuthFlags(hasPass, hasPin, isAuth, adminTab, adminUnlocked)
-    }
+
 
   private val configFlow =
     combine(
@@ -236,6 +271,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isLoading = false,
         hasPassword = auth.hasPassword,
         hasPin = auth.hasPin,
+        savedUsers = auth.savedUsers,
+        activeUser = auth.activeUser,
+        isSessionConnected = auth.isSessionConnected,
         isAuthenticated = auth.isAuthenticated,
         isAdminTabVisible = auth.isAdminTabVisible,
         isAdminUnlocked = auth.isAdminUnlocked,
@@ -358,49 +396,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun unlockWithPin(pin: String) {
+  fun unlockWithPin(pin: String, preferredUserId: String? = null) {
     if (pin.length != 5 || !pin.all { it.isDigit() }) {
       _authError.value = "Saisissez votre code PIN à 5 chiffres."
       return
     }
     viewModelScope.launch {
-      val ok = repository.verifyPin(pin)
-      if (ok) {
-        lastActivityMillis = System.currentTimeMillis()
-        _authError.value = null
-        _isAdminTabVisible.value = false
-        _isAdminUnlocked.value = false
-        _isAuthenticated.value = true
-      } else {
-        _authError.value = "Code PIN incorrect."
-      }
-    }
-  }
-
-  fun loginWithPassword(password: String) {
-    if (password.isBlank()) {
-      _authError.value = "Veuillez saisir votre mot de passe."
-      return
-    }
-    viewModelScope.launch {
-      val isAdminCode = repository.verifyAdminAccessCode(password)
-      val isOwnerPass = repository.verifyOwnerPassword(password)
-      when {
-        isAdminCode -> {
-          lastActivityMillis = System.currentTimeMillis()
-          _authError.value = null
-          _isAdminTabVisible.value = true
-          _isAdminUnlocked.value = true
-          _isAuthenticated.value = true
-        }
-        isOwnerPass -> {
+      val restrictToActive = uiState.value.isSessionConnected && uiState.value.activeUser != null
+      when (
+        val result =
+          repository.loginOrUnlockWithPin(
+            pin = pin,
+            preferredUserId = preferredUserId,
+            restrictToActiveSession = restrictToActive,
+          )
+      ) {
+        is PinLoginResult.Unlocked -> {
           lastActivityMillis = System.currentTimeMillis()
           _authError.value = null
           _isAdminTabVisible.value = false
           _isAdminUnlocked.value = false
           _isAuthenticated.value = true
         }
-        else -> {
+        is PinLoginResult.Ambiguous -> {
+          _authError.value =
+            "Plusieurs comptes utilisent ce code PIN. Sélectionnez votre profil ci-dessus puis réessayez."
+        }
+        PinLoginResult.InvalidPin -> {
+          _authError.value = "Code PIN incorrect."
+        }
+      }
+    }
+  }
+
+  fun loginWithPassword(password: String, preferredUserId: String? = null) {
+    if (password.isBlank()) {
+      _authError.value = "Veuillez saisir votre mot de passe."
+      return
+    }
+    viewModelScope.launch {
+      when (val result = repository.loginWithPassword(password, preferredUserId)) {
+        is AuthLoginResult.AdminSignedIn -> {
+          lastActivityMillis = System.currentTimeMillis()
+          _authError.value = null
+          _isAdminTabVisible.value = true
+          _isAdminUnlocked.value = true
+          _isAuthenticated.value = true
+        }
+        is AuthLoginResult.UserSignedIn -> {
+          lastActivityMillis = System.currentTimeMillis()
+          _authError.value = null
+          _isAdminTabVisible.value = false
+          _isAdminUnlocked.value = false
+          _isAuthenticated.value = true
+        }
+        AuthLoginResult.InvalidCredentials -> {
           _authError.value =
             if (uiState.value.hasPassword) "Mot de passe incorrect."
             else "Aucun compte local créé. Créez votre compte ou utilisez le code administrateur."
@@ -452,10 +502,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun logout() {
+  /** Verrouille l'application tout en gardant l'utilisateur connecté (déverrouillage par PIN uniquement). */
+  fun lockApp() {
     _isAuthenticated.value = false
     _isAdminUnlocked.value = false
     _isAdminTabVisible.value = false
+  }
+
+  /** Déconnecte explicitement l'utilisateur (la prochaine connexion reconnaîtra le compte par mot de passe ou PIN). */
+  fun signOut() {
+    viewModelScope.launch {
+      repository.disconnectSession()
+      _authError.value = null
+      _isAuthenticated.value = false
+      _isAdminUnlocked.value = false
+      _isAdminTabVisible.value = false
+    }
   }
 
   fun unlockAdmin(code: String): Boolean {

@@ -2,7 +2,6 @@ package com.example.data.repository
 
 import com.example.model.ActivityLog
 import com.example.model.AppSettings
-import com.example.model.BackupSnapshot
 import com.example.model.Client
 import com.example.model.FollowUp
 import com.example.model.Member
@@ -11,17 +10,34 @@ import com.example.model.MembershipPack
 import com.example.model.MessageTemplate
 import com.example.model.Product
 import com.example.model.Sale
+import com.example.model.UserProfileSummary
 import com.example.model.Withdrawal
 import com.example.util.CsvImportResult
 import kotlinx.coroutines.flow.Flow
 
+sealed interface AuthLoginResult {
+  data class UserSignedIn(val user: UserProfileSummary) : AuthLoginResult
+  data object AdminSignedIn : AuthLoginResult
+  data object InvalidCredentials : AuthLoginResult
+}
+
+sealed interface PinLoginResult {
+  data class Unlocked(val user: UserProfileSummary) : PinLoginResult
+  data class Ambiguous(val candidates: List<UserProfileSummary>) : PinLoginResult
+  data object InvalidPin : PinLoginResult
+}
+
 /**
  * Storage abstraction layer allowing the local Room/DataStore implementation
- * to be swapped or synced with a remote backend (e.g. Supabase) later.
+ * to be swapped or synced with a remote backend later.
  */
 interface BusinessDataSource {
   val hasPassword: Flow<Boolean>
   val hasPin: Flow<Boolean>
+  val savedUsers: Flow<List<UserProfileSummary>>
+  val activeUser: Flow<UserProfileSummary?>
+  val isSessionConnected: Flow<Boolean>
+
   val settings: Flow<AppSettings>
   val countries: Flow<List<String>>
   val packs: Flow<List<MembershipPack>>
@@ -42,8 +58,17 @@ interface BusinessDataSource {
     firstName: String,
     password: String,
     pin: String,
-  )
+  ): UserProfileSummary
+
   suspend fun setPin(pin: String)
+  suspend fun loginWithPassword(password: String, preferredUserId: String? = null): AuthLoginResult
+  suspend fun loginOrUnlockWithPin(
+    pin: String,
+    preferredUserId: String? = null,
+    restrictToActiveSession: Boolean = false,
+  ): PinLoginResult
+  suspend fun disconnectSession()
+
   suspend fun verifyOwnerPassword(password: String): Boolean
   suspend fun verifyPin(pin: String): Boolean
   fun verifyAdminAccessCode(code: String): Boolean

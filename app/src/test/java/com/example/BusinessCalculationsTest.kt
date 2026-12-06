@@ -5,12 +5,17 @@ import com.example.model.Member
 import com.example.model.MemberStatus
 import com.example.model.Sale
 import com.example.model.SaleStatus
+import com.example.model.UserAccount
 import com.example.model.Withdrawal
 import com.example.util.BusinessCalculations
 import com.example.util.Formatters
 import com.example.util.PasswordHasher
+import com.example.util.PinMatchResult
+import com.example.util.UserAccountMatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -360,5 +365,66 @@ class BusinessCalculationsTest {
     assertEquals("Sénégal", restored.country)
     assertEquals(MemberStatus.A_RELANCER, restored.status)
     assertEquals(com.example.model.InterestType.OPPORTUNITE, restored.interestType)
+  }
+
+  @Test
+  fun `user recognition matches multiple accounts by password or 5-digit PIN`() {
+    val s1 = PasswordHasher.generateSalt()
+    val p1 = PasswordHasher.generateSalt()
+    val user1 =
+      UserAccount(
+        id = "u1",
+        firstName = "Jean",
+        lastName = "Kouamé",
+        country = "Côte d'Ivoire",
+        passwordHash = PasswordHasher.hashPassword("passJean", s1),
+        passwordSalt = s1,
+        pinHash = PasswordHasher.hashPassword("11111", p1),
+        pinSalt = p1,
+      )
+
+    val s2 = PasswordHasher.generateSalt()
+    val p2 = PasswordHasher.generateSalt()
+    val user2 =
+      UserAccount(
+        id = "u2",
+        firstName = "Awa",
+        lastName = "Diallo",
+        country = "Sénégal",
+        passwordHash = PasswordHasher.hashPassword("passAwa", s2),
+        passwordSalt = s2,
+        pinHash = PasswordHasher.hashPassword("22222", p2),
+        pinSalt = p2,
+      )
+
+    val users = listOf(user1, user2)
+
+    assertEquals("u2", UserAccountMatcher.recognizeByPassword(users, "passAwa")?.id)
+    assertEquals("u1", UserAccountMatcher.recognizeByPassword(users, "passJean")?.id)
+    assertNull(UserAccountMatcher.recognizeByPassword(users, "wrongPass"))
+
+    val pinMatch2 = UserAccountMatcher.recognizeByPin(users, "22222")
+    assertTrue(pinMatch2 is PinMatchResult.Matched && pinMatch2.user.id == "u2")
+
+    // When session is connected as u1, restrictToPreferred = true rejects u2's PIN
+    val restricted =
+      UserAccountMatcher.recognizeByPin(
+        users = users,
+        pin = "22222",
+        preferredUserId = "u1",
+        restrictToPreferred = true,
+      )
+    assertEquals(PinMatchResult.NotFound, restricted)
+
+    val restrictedOk =
+      UserAccountMatcher.recognizeByPin(
+        users = users,
+        pin = "11111",
+        preferredUserId = "u1",
+        restrictToPreferred = true,
+      )
+    assertTrue(restrictedOk is PinMatchResult.Matched && restrictedOk.user.id == "u1")
+
+    assertNotNull(UserAccountMatcher.findForIdentityReset(users, "diallo", "awa", "Sénégal"))
   }
 }

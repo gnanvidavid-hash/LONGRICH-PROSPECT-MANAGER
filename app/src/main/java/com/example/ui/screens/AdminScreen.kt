@@ -362,6 +362,7 @@ private fun AdminSettingsTab(
           onSaveSettings(
             AppSettings(
               displayName = displayName.trim().ifBlank { "Partenaire Longrich" },
+              userCountry = settings.userCountry,
               currencySymbol = currencySymbol.trim().ifBlank { "F" },
               commissionRate = commissionRateText.replace(',', '.').toDoubleOrNull() ?: 5.0,
               cashbackRate = cashbackRateText.replace(',', '.').toDoubleOrNull() ?: 2.0,

@@ -28,11 +28,17 @@ import com.example.model.Product
 import com.example.model.ReminderReason
 import com.example.model.Sale
 import com.example.model.SaleStatus
+import com.example.model.UserAccount
+import com.example.model.UserProfileSummary
 import com.example.model.Withdrawal
+import com.example.model.toProfileSummary
 import com.example.util.BusinessCalculations
 import com.example.util.CsvImportResult
 import com.example.util.Formatters
 import com.example.util.PasswordHasher
+import com.example.util.PinMatchResult
+import com.example.util.UserAccountMatcher
+import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -61,6 +67,12 @@ class LocalBusinessRepository(
 
   override val hasPassword: Flow<Boolean> = preferencesStore.hasPasswordFlow
   override val hasPin: Flow<Boolean> = preferencesStore.hasPinFlow
+  override val savedUsers: Flow<List<UserProfileSummary>> =
+    preferencesStore.usersFlow.map { users -> users.map { it.toProfileSummary() } }
+  override val activeUser: Flow<UserProfileSummary?> =
+    preferencesStore.activeUserFlow.map { it?.toProfileSummary() }
+  override val isSessionConnected: Flow<Boolean> = preferencesStore.isSessionConnectedFlow
+
   override val settings: Flow<AppSettings> = preferencesStore.settingsFlow
   override val countries: Flow<List<String>> = preferencesStore.countriesFlow
   override val packs: Flow<List<MembershipPack>> = preferencesStore.packsFlow
@@ -107,49 +119,114 @@ class LocalBusinessRepository(
     firstName: String,
     password: String,
     pin: String,
-  ) {
+  ): UserProfileSummary {
     val cleanCountry = country.trim()
     val cleanLastName = lastName.trim()
     val cleanFirstName = firstName.trim()
+    val now = System.currentTimeMillis()
     val passSalt = PasswordHasher.generateSalt()
     val passHash = PasswordHasher.hashPassword(password, passSalt)
     val pinSalt = PasswordHasher.generateSalt()
     val pinHash = PasswordHasher.hashPassword(pin, pinSalt)
-    preferencesStore.saveAccountCredentials(
-      country = cleanCountry,
-      lastName = cleanLastName,
-      firstName = cleanFirstName,
-      passwordHash = passHash,
-      passwordSalt = passSalt,
-      pinHash = pinHash,
-      pinSalt = pinSalt,
-    )
+    val account =
+      UserAccount(
+        id = UUID.randomUUID().toString(),
+        firstName = cleanFirstName,
+        lastName = cleanLastName,
+        country = cleanCountry,
+        passwordHash = passHash,
+        passwordSalt = passSalt,
+        pinHash = pinHash,
+        pinSalt = pinSalt,
+        createdAt = now,
+        lastLoginAt = now,
+      )
+    preferencesStore.addUserAndConnect(account)
     logAction("Compte créé", "$cleanFirstName $cleanLastName ($cleanCountry) — PIN à 5 chiffres activé.")
+    return account.toProfileSummary()
   }
 
   override suspend fun setPin(pin: String) {
+    val active = preferencesStore.getActiveUserOnce() ?: return
     val pinSalt = PasswordHasher.generateSalt()
     val pinHash = PasswordHasher.hashPassword(pin, pinSalt)
-    preferencesStore.savePinCredentials(pinHash, pinSalt)
-    logAction("Code PIN configuré", "Déverrouillage par PIN à 5 chiffres activé.")
+    preferencesStore.updateUserPin(active.id, pinHash, pinSalt, markConnected = true)
+    logAction("Code PIN configuré", "Déverrouillage par PIN à 5 chiffres activé pour ${active.fullName}.")
+  }
+
+  override suspend fun loginWithPassword(
+    password: String,
+    preferredUserId: String?,
+  ): AuthLoginResult {
+    if (verifyAdminAccessCode(password)) {
+      logAction("Connexion administrateur", "Session administrateur ouverte.")
+      return AuthLoginResult.AdminSignedIn
+    }
+    val users = preferencesStore.getUsersOnce()
+    val active = preferencesStore.getActiveUserOnce()
+    val matched =
+      UserAccountMatcher.recognizeByPassword(
+        users = users,
+        password = password,
+        preferredUserId = preferredUserId ?: active?.id,
+      ) ?: return AuthLoginResult.InvalidCredentials
+    preferencesStore.connectUserSession(matched.id)
+    logAction("Connexion utilisateur", "${matched.fullName} (${matched.country}) connecté par mot de passe.")
+    return AuthLoginResult.UserSignedIn(matched.toProfileSummary())
+  }
+
+  override suspend fun loginOrUnlockWithPin(
+    pin: String,
+    preferredUserId: String?,
+    restrictToActiveSession: Boolean,
+  ): PinLoginResult {
+    val users = preferencesStore.getUsersOnce()
+    val active = preferencesStore.getActiveUserOnce()
+    val effectivePreferred =
+      if (restrictToActiveSession) active?.id ?: preferredUserId else preferredUserId
+    return when (
+      val match =
+        UserAccountMatcher.recognizeByPin(
+          users = users,
+          pin = pin,
+          preferredUserId = effectivePreferred,
+          restrictToPreferred = restrictToActiveSession,
+        )
+    ) {
+      is PinMatchResult.Matched -> {
+        preferencesStore.connectUserSession(match.user.id)
+        PinLoginResult.Unlocked(match.user.toProfileSummary())
+      }
+      is PinMatchResult.Ambiguous -> {
+        PinLoginResult.Ambiguous(match.candidates.map { it.toProfileSummary() })
+      }
+      PinMatchResult.NotFound -> PinLoginResult.InvalidPin
+    }
+  }
+
+  override suspend fun disconnectSession() {
+    val active = preferencesStore.getActiveUserOnce()
+    preferencesStore.disconnectSession()
+    if (active != null) {
+      logAction("Déconnexion", "${active.fullName} s'est déconnecté(e).")
+    }
   }
 
   override suspend fun verifyOwnerPassword(password: String): Boolean {
-    val credentials = preferencesStore.getPasswordCredentials() ?: return false
-    return PasswordHasher.verifyPassword(
-      password = password,
-      saltBase64 = credentials.second,
-      expectedHashBase64 = credentials.first,
-    )
+    val users = preferencesStore.getUsersOnce()
+    val active = preferencesStore.getActiveUserOnce()
+    return UserAccountMatcher.recognizeByPassword(users, password, active?.id) != null
   }
 
   override suspend fun verifyPin(pin: String): Boolean {
-    val credentials = preferencesStore.getPinCredentials() ?: return false
-    return PasswordHasher.verifyPassword(
-      password = pin,
-      saltBase64 = credentials.second,
-      expectedHashBase64 = credentials.first,
-    )
+    val users = preferencesStore.getUsersOnce()
+    val active = preferencesStore.getActiveUserOnce()
+    return UserAccountMatcher.recognizeByPin(
+      users = users,
+      pin = pin,
+      preferredUserId = active?.id,
+      restrictToPreferred = active != null,
+    ) is PinMatchResult.Matched
   }
 
   override fun verifyAdminAccessCode(code: String): Boolean {
@@ -160,11 +237,17 @@ class LocalBusinessRepository(
     currentPassword: String,
     newPassword: String,
   ): Boolean {
-    if (!verifyOwnerPassword(currentPassword)) return false
+    val users = preferencesStore.getUsersOnce()
+    val active = preferencesStore.getActiveUserOnce()
+    val target =
+      active?.takeIf {
+        PasswordHasher.verifyPassword(currentPassword, it.passwordSalt, it.passwordHash)
+      } ?: UserAccountMatcher.recognizeByPassword(users, currentPassword, active?.id)
+        ?: return false
     val salt = PasswordHasher.generateSalt()
     val hash = PasswordHasher.hashPassword(newPassword, salt)
-    preferencesStore.savePasswordCredentials(hash, salt)
-    logAction("Mot de passe modifié", "Le mot de passe du compte a été mis à jour.")
+    preferencesStore.updateUserPassword(target.id, hash, salt)
+    logAction("Mot de passe modifié", "Le mot de passe de ${target.fullName} a été mis à jour.")
     return true
   }
 
@@ -175,38 +258,42 @@ class LocalBusinessRepository(
     pin: String,
     newPassword: String,
   ): Result<Unit> {
-    val hasPinConfigured = preferencesStore.getPinCredentials() != null
-    if (hasPinConfigured && !verifyPin(pin)) {
-      return Result.failure(IllegalArgumentException("Le code PIN à 5 chiffres est incorrect."))
-    }
-    val identity = preferencesStore.getAccountIdentity()
-    if (identity != null) {
-      val (storedLast, storedFirst, storedCountry) = identity
-      val lastOk = storedLast.isBlank() || storedLast.equals(lastName.trim(), ignoreCase = true)
-      val firstOk = storedFirst.isBlank() || storedFirst.equals(firstName.trim(), ignoreCase = true)
-      val countryOk = storedCountry.isBlank() || storedCountry.equals(country.trim(), ignoreCase = true)
-      if (!lastOk || !firstOk || !countryOk) {
-        return Result.failure(
-          IllegalArgumentException("Les informations (Nom, Prénom ou Pays) ne correspondent pas au compte.")
-        )
-      }
-    } else if (!hasPinConfigured) {
+    val users = preferencesStore.getUsersOnce()
+    if (users.isEmpty()) {
       return Result.failure(IllegalStateException("Aucun compte local trouvé."))
+    }
+    val matchedUser =
+      UserAccountMatcher.findForIdentityReset(users, lastName, firstName, country)
+        ?: return Result.failure(
+          IllegalArgumentException("Aucun compte ne correspond à ce Nom, Prénom et Pays.")
+        )
+
+    val hasPinConfigured = matchedUser.pinHash.isNotBlank() && matchedUser.pinSalt.isNotBlank()
+    if (hasPinConfigured &&
+      !PasswordHasher.verifyPassword(pin, matchedUser.pinSalt, matchedUser.pinHash)
+    ) {
+      return Result.failure(IllegalArgumentException("Le code PIN à 5 chiffres est incorrect pour ce compte."))
     }
 
     val salt = PasswordHasher.generateSalt()
     val hash = PasswordHasher.hashPassword(newPassword, salt)
-    preferencesStore.savePasswordCredentials(hash, salt)
-    logAction("Mot de passe réinitialisé", "Réinitialisation effectuée après vérification d'identité.")
+    preferencesStore.updateUserPassword(matchedUser.id, hash, salt)
+    logAction("Mot de passe réinitialisé", "Mot de passe réinitialisé pour ${matchedUser.fullName}.")
     return Result.success(Unit)
   }
 
   override suspend fun changePin(currentPassword: String, newPin: String): Boolean {
-    if (!verifyOwnerPassword(currentPassword)) return false
+    val users = preferencesStore.getUsersOnce()
+    val active = preferencesStore.getActiveUserOnce()
+    val target =
+      active?.takeIf {
+        PasswordHasher.verifyPassword(currentPassword, it.passwordSalt, it.passwordHash)
+      } ?: UserAccountMatcher.recognizeByPassword(users, currentPassword, active?.id)
+        ?: return false
     val salt = PasswordHasher.generateSalt()
     val hash = PasswordHasher.hashPassword(newPin, salt)
-    preferencesStore.savePinCredentials(hash, salt)
-    logAction("Code PIN modifié", "Le code PIN à 5 chiffres a été mis à jour.")
+    preferencesStore.updateUserPin(target.id, hash, salt)
+    logAction("Code PIN modifié", "Le code PIN à 5 chiffres de ${target.fullName} a été mis à jour.")
     return true
   }
 
@@ -710,9 +797,11 @@ class LocalBusinessRepository(
   }
 
   override suspend fun exportBackupJson(): String {
+    val users = preferencesStore.getUsersOnce()
+    val active = preferencesStore.getActiveUserOnce()
     val snapshot =
       BackupSnapshot(
-        schemaVersion = 3,
+        schemaVersion = 4,
         exportedAt = System.currentTimeMillis(),
         settings = settings.first(),
         countries = countries.first(),
@@ -727,6 +816,8 @@ class LocalBusinessRepository(
         withdrawals = withdrawalDao.getAllOnce().map { it.toDomain() },
         followUps = followUpDao.getAllOnce().map { it.toDomain() },
         activityLogs = activityLogDao.getAllOnce().map { it.toDomain() },
+        users = users,
+        activeUserId = active?.id,
       )
     logAction("Sauvegarde JSON exportée", "${snapshot.members.size} filleuls, ${snapshot.sales.size} ventes")
     return json.encodeToString(snapshot)
@@ -754,6 +845,7 @@ class LocalBusinessRepository(
         followUpDao.insertAll(snapshot.followUps.map { FollowUpEntity.fromDomain(it) })
         activityLogDao.insertAll(snapshot.activityLogs.map { ActivityLogEntity.fromDomain(it) })
       }
+      preferencesStore.mergeUsersFromBackup(snapshot.users, snapshot.activeUserId)
       preferencesStore.saveSettings(snapshot.settings)
       preferencesStore.saveCountries(snapshot.countries)
       preferencesStore.savePacks(snapshot.packs)

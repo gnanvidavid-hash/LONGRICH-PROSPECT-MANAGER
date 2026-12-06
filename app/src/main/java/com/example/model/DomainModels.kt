@@ -133,6 +133,45 @@ data class MessageTemplate(
 )
 
 @Serializable
+data class UserAccount(
+  val id: String,
+  val firstName: String,
+  val lastName: String,
+  val country: String,
+  val passwordHash: String,
+  val passwordSalt: String,
+  val pinHash: String,
+  val pinSalt: String,
+  val createdAt: Long = System.currentTimeMillis(),
+  val lastLoginAt: Long = System.currentTimeMillis(),
+) {
+  val fullName: String
+    get() = "$firstName $lastName".trim().ifBlank { "Utilisateur" }
+}
+
+data class UserProfileSummary(
+  val id: String,
+  val firstName: String,
+  val lastName: String,
+  val country: String,
+  val lastLoginAt: Long = 0L,
+  val hasPin: Boolean = true,
+) {
+  val fullName: String
+    get() = "$firstName $lastName".trim().ifBlank { "Utilisateur" }
+}
+
+fun UserAccount.toProfileSummary(): UserProfileSummary =
+  UserProfileSummary(
+    id = id,
+    firstName = firstName,
+    lastName = lastName,
+    country = country,
+    lastLoginAt = lastLoginAt,
+    hasPin = pinHash.isNotBlank() && pinSalt.isNotBlank(),
+  )
+
+@Serializable
 data class AppSettings(
   val displayName: String = "Partenaire Longrich",
   val userCountry: String = "",
@@ -245,7 +284,7 @@ data class ActivityLog(
 
 @Serializable
 data class BackupSnapshot(
-  val schemaVersion: Int = 3,
+  val schemaVersion: Int = 4,
   val exportedAt: Long,
   val settings: AppSettings,
   val countries: List<String>,
@@ -260,4 +299,6 @@ data class BackupSnapshot(
   val withdrawals: List<Withdrawal>,
   val followUps: List<FollowUp>,
   val activityLogs: List<ActivityLog>,
+  val users: List<UserAccount> = emptyList(),
+  val activeUserId: String? = null,
 )

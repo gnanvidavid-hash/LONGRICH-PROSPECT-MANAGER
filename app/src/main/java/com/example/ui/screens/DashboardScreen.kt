@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -95,7 +96,8 @@ fun DashboardScreen(
   uiState: MainUiState,
   adminAuthError: String?,
   onToggleTheme: () -> Unit,
-  onLogout: () -> Unit,
+  onLock: () -> Unit,
+  onSignOut: () -> Unit,
   onUnlockAdmin: (String) -> Boolean,
   onClearAdminAuthError: () -> Unit,
   onOpenAdmin: () -> Unit,
@@ -172,7 +174,7 @@ fun DashboardScreen(
             )
           }
           IconButton(
-            onClick = onLogout,
+            onClick = onLock,
             modifier = Modifier.minimumInteractiveComponentSize().testTag("logout_button"),
           ) {
             Icon(
@@ -206,6 +208,20 @@ fun DashboardScreen(
                     showAdminPrompt = true
                   }
                 },
+              )
+              DropdownMenuItem(
+                text = { Text("Se déconnecter") },
+                leadingIcon = {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                    contentDescription = null,
+                  )
+                },
+                onClick = {
+                  showOverflowMenu = false
+                  onSignOut()
+                },
+                modifier = Modifier.testTag("dashboard_sign_out_menu_item"),
               )
             }
           }

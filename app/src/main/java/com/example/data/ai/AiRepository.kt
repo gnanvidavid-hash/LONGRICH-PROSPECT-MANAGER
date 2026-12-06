@@ -1,5 +1,6 @@
 package com.example.data.ai
 
+import android.content.Context
 import android.util.Log
 import com.example.model.AiTaskType
 import com.example.model.InterestType
@@ -9,7 +10,9 @@ import com.example.model.Product
 import com.example.ui.MainUiState
 import com.example.util.BusinessCalculations
 import com.example.util.Formatters
+import com.example.util.configureAppCheck
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
@@ -201,9 +204,24 @@ object AiPromptBuilder {
   }
 }
 
-class FirebaseAiRepository : AiRepository {
-  private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-    Firebase.ai.generativeModel(
+class FirebaseAiRepository(private val context: Context) : AiRepository {
+  private fun ensureFirebaseReady(): Boolean {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+      FirebaseApp.initializeApp(context)
+      if (FirebaseApp.getApps(context).isNotEmpty()) {
+        configureAppCheck(context, null)
+      }
+    }
+    return FirebaseApp.getApps(context).isNotEmpty()
+  }
+
+  private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel {
+    if (!ensureFirebaseReady()) {
+      throw IllegalStateException(
+        "Configuration Firebase absente dans cet APK. Vérifiez que app/google-services.json est inclus lors de la compilation."
+      )
+    }
+    return Firebase.ai.generativeModel(
       modelName = modelName,
       generationConfig =
         generationConfig {
@@ -211,6 +229,7 @@ class FirebaseAiRepository : AiRepository {
         },
       systemInstruction = content { text(AiPromptBuilder.SYSTEM_INSTRUCTION_TEXT) },
     )
+  }
 
   private val primaryModel: GenerativeModel by lazy {
     // gemini-4-hydrogen requires ThinkingLevel.LOW or higher (MINIMAL throws HTTP 400).
@@ -286,11 +305,14 @@ class FirebaseAiRepository : AiRepository {
         throw e
       } catch (e: Exception) {
         Log.e(TAG, "Firebase AI generation failed", e)
-        emit(
-          AiAssistantUiState.Error(
-            e.localizedMessage ?: "Erreur lors de la génération avec Gemini AI."
-          )
-        )
+        val rawMsg = e.localizedMessage.orEmpty()
+        val displayMsg =
+          if (rawMsg.contains("Default FirebaseApp is not initialized", ignoreCase = true)) {
+            "Configuration Firebase absente dans cet APK. Vérifiez que app/google-services.json est bien inclus dans la build."
+          } else {
+            rawMsg.ifBlank { "Erreur lors de la génération avec Gemini AI." }
+          }
+        emit(AiAssistantUiState.Error(displayMsg))
       }
     }
 }
