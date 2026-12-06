@@ -381,6 +381,12 @@ private fun MainAppShell(
               onDeleteMember = viewModel::deleteMember,
               onConvertMemberToClient = viewModel::convertMemberToClient,
               onDeleteClient = viewModel::deleteClient,
+              onMergeDuplicateMembers = viewModel::mergeDuplicateMembers,
+              onAddInteraction = viewModel::addMemberInteraction,
+              onDeleteInteraction = viewModel::deleteMemberInteraction,
+              onExportMembersCsv = viewModel::exportMembersCsv,
+              onImportMembersCsv = viewModel::importMembersCsv,
+              onNotifyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
             )
           }
           composable<SalesRoute> {

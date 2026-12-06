@@ -52,6 +52,23 @@ data class CommercialReport(
   val followUpsPendingCount: Int,
 )
 
+data class DuplicateGroup(
+  val key: String,
+  val reason: String,
+  val members: List<Member>,
+)
+
+data class ParsedMembersCsv(
+  val parsedMembers: List<Member>,
+  val invalidRowsCount: Int,
+)
+
+data class CsvImportResult(
+  val importedCount: Int,
+  val skippedDuplicatesCount: Int,
+  val invalidRowsCount: Int,
+)
+
 object BusinessCalculations {
   private const val INACTIVE_PROSPECT_DAYS = 7L
   private const val DAY_MS = 86_400_000L
@@ -112,14 +129,16 @@ object BusinessCalculations {
       sales.filter { it.saleDate >= cutoff && it.memberId != null }.mapNotNull { it.memberId }.toSet()
 
     return members.filter { m ->
-      val isProspectOrInactive =
-        m.status == MemberStatus.PROSPECT ||
+      val isProspectPipeline =
+        m.status == MemberStatus.NOUVEAU ||
           m.status == MemberStatus.CONTACTE ||
-          m.status == MemberStatus.INACTIF
+          m.status == MemberStatus.INTERESSE ||
+          m.status == MemberStatus.EN_DISCUSSION ||
+          m.status == MemberStatus.A_RELANCER
       val hasPendingReminder = m.id in membersWithPendingFollowUp
       val hasRecentOrder = m.id in membersWithRecentSale
       val lastTouch = maxOf(m.registrationDate, m.lastActivityAt)
-      isProspectOrInactive && !hasPendingReminder && !hasRecentOrder && lastTouch <= cutoff
+      isProspectPipeline && !hasPendingReminder && !hasRecentOrder && lastTouch <= cutoff
     }
   }
 
@@ -144,9 +163,10 @@ object BusinessCalculations {
     val monthlyNewRecruits =
       members.count {
         it.registrationDate in monthStart..monthEnd &&
-          (it.status == MemberStatus.INSCRIT || it.status == MemberStatus.ACTIF)
+          (it.status == MemberStatus.CLIENT || it.status == MemberStatus.PARTENAIRE)
       }
-    val activeMembersCount = members.count { it.status == MemberStatus.ACTIF }
+    val activeMembersCount =
+      members.count { it.status == MemberStatus.CLIENT || it.status == MemberStatus.PARTENAIRE }
     val dueTodayOrOverdueCount = followUps.count { !it.isDone && it.dueDate <= todayEnd }
 
     val todayOrdersCount = sales.count { it.saleDate in todayStart..todayEnd }
@@ -363,5 +383,237 @@ object BusinessCalculations {
       )
     }
     return sb.toString()
+  }
+
+  fun normalizePhoneForMatch(phone: String): String {
+    val digits = phone.filter { it.isDigit() }
+    if (digits.length <= 8) return digits
+    return digits.takeLast(8)
+  }
+
+  fun normalizeNameForMatch(name: String): String =
+    name
+      .trim()
+      .lowercase()
+      .replace('é', 'e')
+      .replace('è', 'e')
+      .replace('ê', 'e')
+      .replace('ë', 'e')
+      .replace('à', 'a')
+      .replace('â', 'a')
+      .replace('ä', 'a')
+      .replace('î', 'i')
+      .replace('ï', 'i')
+      .replace('ô', 'o')
+      .replace('ö', 'o')
+      .replace('û', 'u')
+      .replace('ü', 'u')
+      .replace('ç', 'c')
+      .replace(Regex("\\s+"), " ")
+
+  fun isPotentialDuplicate(a: Member, b: Member): Boolean {
+    val phoneA = normalizePhoneForMatch(a.whatsappPhone)
+    val phoneB = normalizePhoneForMatch(b.whatsappPhone)
+    if (phoneA.length >= 6 && phoneA == phoneB) return true
+    val nameA = normalizeNameForMatch(a.name)
+    val nameB = normalizeNameForMatch(b.name)
+    return nameA.isNotBlank() && nameA == nameB
+  }
+
+  fun findMatchingDuplicates(candidate: Member, allMembers: List<Member>): List<Member> {
+    return allMembers.filter { existing ->
+      existing.id != candidate.id && isPotentialDuplicate(candidate, existing)
+    }
+  }
+
+  fun findDuplicateMemberGroups(members: List<Member>): List<DuplicateGroup> {
+    if (members.size < 2) return emptyList()
+    val groups = mutableListOf<DuplicateGroup>()
+    val groupedIds = mutableSetOf<Long>()
+
+    val byPhone =
+      members
+        .filter { normalizePhoneForMatch(it.whatsappPhone).length >= 6 }
+        .groupBy { normalizePhoneForMatch(it.whatsappPhone) }
+        .filter { it.value.size > 1 }
+
+    byPhone.forEach { (phoneKey, list) ->
+      groups.add(
+        DuplicateGroup(
+          key = "phone:$phoneKey",
+          reason = "Même numéro WhatsApp",
+          members = list.sortedBy { it.registrationDate },
+        )
+      )
+      list.forEach { groupedIds.add(it.id) }
+    }
+
+    val byName =
+      members
+        .filter { normalizeNameForMatch(it.name).isNotBlank() }
+        .groupBy { normalizeNameForMatch(it.name) }
+        .filter { (_, list) ->
+          list.size > 1 && list.any { it.id !in groupedIds }
+        }
+
+    byName.forEach { (nameKey, list) ->
+      groups.add(
+        DuplicateGroup(
+          key = "name:$nameKey",
+          reason = "Même nom complet",
+          members = list.sortedBy { it.registrationDate },
+        )
+      )
+    }
+
+    return groups
+  }
+
+  fun parseMembersCsv(
+    rawCsv: String,
+    defaultCountry: String = "Côte d'Ivoire",
+    defaultPack: String = "Étudiant",
+    nowMillis: Long = System.currentTimeMillis(),
+  ): ParsedMembersCsv {
+    val cleaned = rawCsv.removePrefix("\uFEFF").trim()
+    if (cleaned.isBlank()) return ParsedMembersCsv(emptyList(), 0)
+
+    val firstLine = cleaned.lineSequence().firstOrNull { it.isNotBlank() } ?: return ParsedMembersCsv(emptyList(), 0)
+    val delimiter =
+      when {
+        firstLine.count { it == ';' } >= firstLine.count { it == ',' } && firstLine.contains(';') -> ';'
+        firstLine.contains(',') -> ','
+        firstLine.contains('\t') -> '\t'
+        else -> ';'
+      }
+
+    val rows = parseCsvRows(cleaned, delimiter).filter { row -> row.any { it.isNotBlank() } }
+    if (rows.isEmpty()) return ParsedMembersCsv(emptyList(), 0)
+
+    val headerTokens = rows.first().map { normalizeNameForMatch(it) }
+    val hasHeader =
+      headerTokens.any {
+        it in setOf("nom", "name", "nom complet", "telephone", "telephone whatsapp", "phone", "whatsapp", "statut", "status", "pays", "country")
+      }
+
+    val colMap = mutableMapOf<String, Int>()
+    if (hasHeader) {
+      headerTokens.forEachIndexed { idx, h ->
+        when {
+          h == "nom" || h == "name" || h == "nom complet" || h == "client" -> colMap["name"] = idx
+          h.contains("tel") || h.contains("phone") || h.contains("whatsapp") -> colMap["phone"] = idx
+          h == "pays" || h == "country" -> colMap["country"] = idx
+          h == "statut" || h == "status" -> colMap["status"] = idx
+          h.contains("interet") || h.contains("interest") -> colMap["interest"] = idx
+          h.contains("pack") -> colMap["pack"] = idx
+          h.contains("note") -> colMap["notes"] = idx
+        }
+      }
+    }
+
+    val dataRows = if (hasHeader) rows.drop(1) else rows
+    val result = mutableListOf<Member>()
+    var invalidCount = 0
+
+    dataRows.forEach { row ->
+      fun cell(key: String, fallbackIdx: Int): String {
+        val idx = colMap[key] ?: if (!hasHeader) fallbackIdx else -1
+        return if (idx in row.indices) row[idx].trim() else ""
+      }
+
+      // Support both exported CSV (ID;Nom;Téléphone;Pays;Statut;Intérêt;Pack;Date;Parrain;Notes)
+      // and simple CSV (Nom;Téléphone;Pays;Statut;Notes)
+      val name =
+        if (hasHeader) cell("name", 0)
+        else row.getOrNull(0)?.trim().orEmpty()
+      val phone =
+        if (hasHeader) cell("phone", 1)
+        else row.getOrNull(1)?.trim().orEmpty()
+
+      if (name.isBlank() || phone.filter { it.isDigit() }.length < 6) {
+        invalidCount++
+        return@forEach
+      }
+
+      val country = cell("country", 2).ifBlank { defaultCountry }
+      val statusRaw = cell("status", 3)
+      val interestRaw = normalizeNameForMatch(cell("interest", -1))
+      val interest =
+        when {
+          interestRaw.contains("opportun") && interestRaw.contains("produit") -> InterestType.LES_DEUX
+          interestRaw.contains("deux") -> InterestType.LES_DEUX
+          interestRaw.contains("opportun") -> InterestType.OPPORTUNITE
+          else -> InterestType.PRODUITS
+        }
+      val pack = cell("pack", -1).ifBlank { defaultPack }
+      val notes = cell("notes", 4)
+
+      result.add(
+        Member(
+          name = name,
+          whatsappPhone = phone,
+          country = country,
+          status = MemberStatus.fromRaw(statusRaw),
+          packLevel = pack,
+          registrationDate = nowMillis,
+          notes = notes,
+          interestType = interest,
+          lastActivityAt = nowMillis,
+        )
+      )
+    }
+
+    return ParsedMembersCsv(parsedMembers = result, invalidRowsCount = invalidCount)
+  }
+
+  private fun parseCsvRows(input: String, delimiter: Char): List<List<String>> {
+    val rows = mutableListOf<List<String>>()
+    val currentRow = mutableListOf<String>()
+    val currentCell = StringBuilder()
+    var inQuotes = false
+    var i = 0
+    while (i < input.length) {
+      val ch = input[i]
+      if (inQuotes) {
+        if (ch == '"') {
+          if (i + 1 < input.length && input[i + 1] == '"') {
+            currentCell.append('"')
+            i++
+          } else {
+            inQuotes = false
+          }
+        } else {
+          currentCell.append(ch)
+        }
+      } else {
+        when (ch) {
+          '"' -> inQuotes = true
+          delimiter -> {
+            currentRow.add(currentCell.toString())
+            currentCell.clear()
+          }
+          '\r' -> {
+            if (i + 1 < input.length && input[i + 1] == '\n') i++
+            currentRow.add(currentCell.toString())
+            currentCell.clear()
+            rows.add(currentRow.toList())
+            currentRow.clear()
+          }
+          '\n' -> {
+            currentRow.add(currentCell.toString())
+            currentCell.clear()
+            rows.add(currentRow.toList())
+            currentRow.clear()
+          }
+          else -> currentCell.append(ch)
+        }
+      }
+      i++
+    }
+    if (currentCell.isNotEmpty() || currentRow.isNotEmpty()) {
+      currentRow.add(currentCell.toString())
+      rows.add(currentRow.toList())
+    }
+    return rows
   }
 }

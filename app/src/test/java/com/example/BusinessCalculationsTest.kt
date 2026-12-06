@@ -114,7 +114,7 @@ class BusinessCalculationsTest {
           name = "Aminata",
           whatsappPhone = "22507010203",
           country = "Côte d'Ivoire",
-          status = MemberStatus.ACTIF,
+          status = MemberStatus.PARTENAIRE,
           packLevel = "Gold",
           registrationDate = 1_700_000_000_000L,
         )
@@ -122,6 +122,7 @@ class BusinessCalculationsTest {
     val csv = BusinessCalculations.buildMembersCsv(members)
     assertTrue(csv.contains("Aminata"))
     assertTrue(csv.contains("Gold"))
+    assertTrue(csv.contains("Partenaire"))
   }
 
   @Test
@@ -136,7 +137,7 @@ class BusinessCalculationsTest {
           name = "Prospect Inactif",
           whatsappPhone = "22501010101",
           country = "Côte d'Ivoire",
-          status = MemberStatus.PROSPECT,
+          status = MemberStatus.NOUVEAU,
           packLevel = "Étudiant",
           registrationDate = tenDaysAgo,
           lastActivityAt = tenDaysAgo,
@@ -147,7 +148,7 @@ class BusinessCalculationsTest {
           name = "Prospect Récent",
           whatsappPhone = "22502020202",
           country = "Côte d'Ivoire",
-          status = MemberStatus.PROSPECT,
+          status = MemberStatus.INTERESSE,
           packLevel = "Étudiant",
           registrationDate = twoDaysAgo,
           lastActivityAt = twoDaysAgo,
@@ -170,7 +171,7 @@ class BusinessCalculationsTest {
           name = "Mariam",
           whatsappPhone = "22507000001",
           country = "Côte d'Ivoire",
-          status = MemberStatus.PROSPECT,
+          status = MemberStatus.NOUVEAU,
           packLevel = "Étudiant",
           registrationDate = now,
           interestType = com.example.model.InterestType.PRODUITS,
@@ -180,7 +181,7 @@ class BusinessCalculationsTest {
           name = "Issa",
           whatsappPhone = "22507000002",
           country = "Sénégal",
-          status = MemberStatus.INSCRIT,
+          status = MemberStatus.CLIENT,
           packLevel = "Silver",
           registrationDate = now,
           interestType = com.example.model.InterestType.OPPORTUNITE,
@@ -270,5 +271,94 @@ class BusinessCalculationsTest {
     assertTrue(
       com.example.data.ai.AiPromptBuilder.SYSTEM_INSTRUCTION_TEXT.contains("NE JAMAIS inventer")
     )
+  }
+
+  @Test
+  fun `member status maps all 8 statuses and legacy values`() {
+    assertEquals(8, MemberStatus.entries.size)
+    assertEquals(MemberStatus.NOUVEAU, MemberStatus.fromRaw("Nouveau"))
+    assertEquals(MemberStatus.CONTACTE, MemberStatus.fromRaw("Contacté"))
+    assertEquals(MemberStatus.INTERESSE, MemberStatus.fromRaw("Intéressé"))
+    assertEquals(MemberStatus.EN_DISCUSSION, MemberStatus.fromRaw("En discussion"))
+    assertEquals(MemberStatus.CLIENT, MemberStatus.fromRaw("Client"))
+    assertEquals(MemberStatus.PARTENAIRE, MemberStatus.fromRaw("Partenaire"))
+    assertEquals(MemberStatus.NON_INTERESSE, MemberStatus.fromRaw("Non intéressé"))
+    assertEquals(MemberStatus.A_RELANCER, MemberStatus.fromRaw("À relancer"))
+    assertEquals(MemberStatus.NOUVEAU, MemberStatus.fromRaw("PROSPECT"))
+    assertEquals(MemberStatus.CLIENT, MemberStatus.fromRaw("INSCRIT"))
+    assertEquals(MemberStatus.PARTENAIRE, MemberStatus.fromRaw("ACTIF"))
+  }
+
+  @Test
+  fun `duplicate detection finds matching phone numbers and names`() {
+    val members =
+      listOf(
+        Member(
+          id = 1L,
+          name = "Kouamé Jean",
+          whatsappPhone = "+225 07 11 22 33 44",
+          country = "Côte d'Ivoire",
+          status = MemberStatus.NOUVEAU,
+          packLevel = "Étudiant",
+          registrationDate = 1000L,
+        ),
+        Member(
+          id = 2L,
+          name = "Jean K.",
+          whatsappPhone = "0711223344",
+          country = "Côte d'Ivoire",
+          status = MemberStatus.CONTACTE,
+          packLevel = "Étudiant",
+          registrationDate = 2000L,
+        ),
+        Member(
+          id = 3L,
+          name = "Awa Diallo",
+          whatsappPhone = "22177000001",
+          country = "Sénégal",
+          status = MemberStatus.INTERESSE,
+          packLevel = "Silver",
+          registrationDate = 3000L,
+        ),
+        Member(
+          id = 4L,
+          name = "awa  diallo",
+          whatsappPhone = "22178000002",
+          country = "Sénégal",
+          status = MemberStatus.A_RELANCER,
+          packLevel = "Silver",
+          registrationDate = 4000L,
+        ),
+      )
+
+    val groups = BusinessCalculations.findDuplicateMemberGroups(members)
+    assertEquals(2, groups.size)
+  }
+
+  @Test
+  fun `csv export and import preserve status, country and detect invalid rows`() {
+    val sample =
+      listOf(
+        Member(
+          id = 1L,
+          name = "Fatou Ndiaye",
+          whatsappPhone = "221771234567",
+          country = "Sénégal",
+          status = MemberStatus.A_RELANCER,
+          packLevel = "Gold",
+          registrationDate = 1_750_000_000_000L,
+          interestType = com.example.model.InterestType.OPPORTUNITE,
+          notes = "Demande rappel lundi",
+        )
+      )
+    val csv = BusinessCalculations.buildMembersCsv(sample)
+    val parsed = BusinessCalculations.parseMembersCsv(csv)
+    assertEquals(1, parsed.parsedMembers.size)
+    assertEquals(0, parsed.invalidRowsCount)
+    val restored = parsed.parsedMembers.first()
+    assertEquals("Fatou Ndiaye", restored.name)
+    assertEquals("Sénégal", restored.country)
+    assertEquals(MemberStatus.A_RELANCER, restored.status)
+    assertEquals(com.example.model.InterestType.OPPORTUNITE, restored.interestType)
   }
 }

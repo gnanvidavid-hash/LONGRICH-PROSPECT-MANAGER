@@ -6,8 +6,10 @@ import com.example.model.ActivityLog
 import com.example.model.Client
 import com.example.model.DeliveryStatus
 import com.example.model.FollowUp
+import com.example.model.InteractionChannel
 import com.example.model.InterestType
 import com.example.model.Member
+import com.example.model.MemberInteraction
 import com.example.model.MemberStatus
 import com.example.model.Product
 import com.example.model.ReminderReason
@@ -35,7 +37,7 @@ data class MemberEntity(
       name = name,
       whatsappPhone = whatsappPhone,
       country = country,
-      status = runCatching { MemberStatus.valueOf(status) }.getOrDefault(MemberStatus.PROSPECT),
+      status = MemberStatus.fromRaw(status),
       packLevel = packLevel,
       registrationDate = registrationDate,
       sponsorId = sponsorId,
@@ -263,6 +265,36 @@ data class FollowUpEntity(
         message = f.message,
         isDone = f.isDone,
         completedAt = f.completedAt,
+      )
+  }
+}
+
+@Entity(tableName = "member_interactions")
+data class MemberInteractionEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val memberId: Long,
+  val timestamp: Long,
+  val channel: String,
+  val summary: String,
+) {
+  fun toDomain(): MemberInteraction =
+    MemberInteraction(
+      id = id,
+      memberId = memberId,
+      timestamp = timestamp,
+      channel =
+        runCatching { InteractionChannel.valueOf(channel) }.getOrDefault(InteractionChannel.NOTE),
+      summary = summary,
+    )
+
+  companion object {
+    fun fromDomain(item: MemberInteraction): MemberInteractionEntity =
+      MemberInteractionEntity(
+        id = item.id,
+        memberId = item.memberId,
+        timestamp = item.timestamp,
+        channel = item.channel.name,
+        summary = item.summary,
       )
   }
 }

@@ -15,8 +15,10 @@ import com.example.model.ActivityLog
 import com.example.model.AppSettings
 import com.example.model.Client
 import com.example.model.FollowUp
+import com.example.model.InteractionChannel
 import com.example.model.InterestType
 import com.example.model.Member
+import com.example.model.MemberInteraction
 import com.example.model.MemberStatus
 import com.example.model.MembershipPack
 import com.example.model.MessageTemplate
@@ -28,6 +30,7 @@ import com.example.model.Withdrawal
 import com.example.util.BusinessCalculations
 import com.example.util.CommercialReport
 import com.example.util.DashboardKpis
+import com.example.util.DuplicateGroup
 import com.example.util.WalletSummary
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -55,6 +58,8 @@ data class MainUiState(
   val templates: List<MessageTemplate> = emptyList(),
   val members: List<Member> = emptyList(),
   val clients: List<Client> = emptyList(),
+  val interactions: List<MemberInteraction> = emptyList(),
+  val duplicateGroups: List<DuplicateGroup> = emptyList(),
   val inactiveProspects: List<Member> = emptyList(),
   val products: List<Product> = emptyList(),
   val sales: List<Sale> = emptyList(),
@@ -126,6 +131,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private data class CoreData(
     val members: List<Member>,
     val clients: List<Client>,
+    val interactions: List<MemberInteraction>,
     val products: List<Product>,
     val sales: List<Sale>,
     val withdrawals: List<Withdrawal>,
@@ -172,6 +178,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       CoreData(
         members = members,
         clients = emptyList(),
+        interactions = emptyList(),
         products = products,
         sales = sales,
         withdrawals = withdrawals,
@@ -180,11 +187,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       )
     }
       .combine(repository.clients) { data, clients -> data.copy(clients = clients) }
+      .combine(repository.interactions) { data, interactions ->
+        data.copy(interactions = interactions)
+      }
       .combine(repository.activityLogs) { data, logs -> data.copy(activityLogs = logs) }
 
   val uiState: StateFlow<MainUiState> =
     combine(authFlagsFlow, configFlow, dataFlow) { auth, cfg, data ->
       val now = System.currentTimeMillis()
+      val duplicateGroups = BusinessCalculations.findDuplicateMemberGroups(data.members)
       val kpis =
         BusinessCalculations.computeDashboardKpis(
           members = data.members,
@@ -235,6 +246,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         templates = cfg.templates,
         members = data.members,
         clients = data.clients,
+        interactions = data.interactions,
+        duplicateGroups = duplicateGroups,
         inactiveProspects = inactiveProspects,
         products = data.products,
         sales = data.sales,
@@ -590,13 +603,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       val updated =
         member.copy(
-          status = MemberStatus.INSCRIT,
+          status = MemberStatus.CLIENT,
           lastActivityAt = System.currentTimeMillis(),
         )
       repository.upsertMember(updated)
       _events.emit(
         UiEvent.ShowMessage("Fiche client créée automatiquement pour ${member.name}.")
       )
+    }
+  }
+
+  fun mergeDuplicateMembers(keepId: Long, duplicateId: Long) {
+    viewModelScope.launch {
+      val result = repository.mergeDuplicateMembers(keepId, duplicateId)
+      result.fold(
+        onSuccess = {
+          _events.emit(UiEvent.ShowMessage("Doublon fusionné avec succès."))
+        },
+        onFailure = { err ->
+          _events.emit(
+            UiEvent.ShowMessage(err.message ?: "Impossible de fusionner les doublons.", isError = true)
+          )
+        },
+      )
+    }
+  }
+
+  fun addMemberInteraction(
+    memberId: Long,
+    channel: InteractionChannel,
+    summary: String,
+    silent: Boolean = false,
+  ) {
+    val cleanSummary = summary.trim()
+    if (cleanSummary.isBlank()) return
+    viewModelScope.launch {
+      repository.addInteraction(
+        MemberInteraction(
+          memberId = memberId,
+          timestamp = System.currentTimeMillis(),
+          channel = channel,
+          summary = cleanSummary,
+        )
+      )
+      if (!silent) {
+        _events.emit(UiEvent.ShowMessage("Échange ajouté à l'historique."))
+      }
+    }
+  }
+
+  fun deleteMemberInteraction(interactionId: Long) {
+    viewModelScope.launch {
+      repository.deleteInteraction(interactionId)
+      _events.emit(UiEvent.ShowMessage("Entrée supprimée de l'historique."))
     }
   }
 
@@ -795,6 +854,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   suspend fun exportMembersCsv(): String = repository.exportMembersCsv()
+
+  fun importMembersCsv(rawCsv: String, skipDuplicates: Boolean = true) {
+    viewModelScope.launch {
+      val result = repository.importMembersCsv(rawCsv, skipDuplicates)
+      result.fold(
+        onSuccess = { summary ->
+          val msg =
+            buildString {
+              append("${summary.importedCount} contact(s) importé(s)")
+              if (summary.skippedDuplicatesCount > 0) {
+                append(", ${summary.skippedDuplicatesCount} doublon(s) ignoré(s)")
+              }
+              if (summary.invalidRowsCount > 0) {
+                append(", ${summary.invalidRowsCount} ligne(s) invalide(s)")
+              }
+              append(".")
+            }
+          _events.emit(UiEvent.ShowMessage(msg))
+        },
+        onFailure = { err ->
+          _events.emit(
+            UiEvent.ShowMessage(
+              err.message ?: "Impossible de lire le fichier CSV.",
+              isError = true,
+            )
+          )
+        },
+      )
+    }
+  }
+
   suspend fun exportSalesCsv(): String = repository.exportSalesCsv()
   suspend fun exportCommissionsCsv(): String = repository.exportCommissionsCsv()
 

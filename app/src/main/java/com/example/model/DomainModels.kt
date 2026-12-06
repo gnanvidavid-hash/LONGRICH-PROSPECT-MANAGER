@@ -4,11 +4,60 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 enum class MemberStatus(val label: String) {
-  PROSPECT("Prospect"),
+  NOUVEAU("Nouveau"),
   CONTACTE("Contacté"),
-  INSCRIT("Inscrit"),
-  ACTIF("Actif"),
-  INACTIF("Inactif"),
+  INTERESSE("Intéressé"),
+  EN_DISCUSSION("En discussion"),
+  CLIENT("Client"),
+  PARTENAIRE("Partenaire"),
+  NON_INTERESSE("Non intéressé"),
+  A_RELANCER("À relancer");
+
+  companion object {
+    fun fromRaw(raw: String?): MemberStatus {
+      val cleaned = raw?.trim().orEmpty()
+      if (cleaned.isEmpty()) return NOUVEAU
+      entries.firstOrNull { it.name.equals(cleaned, ignoreCase = true) }?.let { return it }
+      val normalized = normalizeStatusToken(cleaned)
+      return when (normalized) {
+        "nouveau", "prospect" -> NOUVEAU
+        "contacte" -> CONTACTE
+        "interesse" -> INTERESSE
+        "en discussion", "endiscussion", "discussion" -> EN_DISCUSSION
+        "client", "inscrit" -> CLIENT
+        "partenaire", "actif" -> PARTENAIRE
+        "non interesse", "noninteresse", "pas interesse" -> NON_INTERESSE
+        "a relancer", "arelancer", "relancer", "inactif" -> A_RELANCER
+        else -> NOUVEAU
+      }
+    }
+
+    private fun normalizeStatusToken(value: String): String =
+      value
+        .lowercase()
+        .replace('é', 'e')
+        .replace('è', 'e')
+        .replace('ê', 'e')
+        .replace('à', 'a')
+        .replace('â', 'a')
+        .replace('î', 'i')
+        .replace('ô', 'o')
+        .replace('û', 'u')
+        .replace('_', ' ')
+        .replace('-', ' ')
+        .replace(Regex("\\s+"), " ")
+        .trim()
+  }
+}
+
+@Serializable
+enum class InteractionChannel(val label: String) {
+  WHATSAPP("WhatsApp"),
+  APPEL("Appel"),
+  FACEBOOK("Facebook"),
+  TIKTOK("TikTok"),
+  RENCONTRE("En personne"),
+  NOTE("Note / Autre"),
 }
 
 @Serializable
@@ -178,6 +227,15 @@ data class FollowUp(
 )
 
 @Serializable
+data class MemberInteraction(
+  val id: Long = 0,
+  val memberId: Long,
+  val timestamp: Long = System.currentTimeMillis(),
+  val channel: InteractionChannel = InteractionChannel.WHATSAPP,
+  val summary: String,
+)
+
+@Serializable
 data class ActivityLog(
   val id: Long = 0,
   val timestamp: Long,
@@ -187,7 +245,7 @@ data class ActivityLog(
 
 @Serializable
 data class BackupSnapshot(
-  val schemaVersion: Int = 2,
+  val schemaVersion: Int = 3,
   val exportedAt: Long,
   val settings: AppSettings,
   val countries: List<String>,
@@ -196,6 +254,7 @@ data class BackupSnapshot(
   val templates: List<MessageTemplate>,
   val members: List<Member>,
   val clients: List<Client> = emptyList(),
+  val interactions: List<MemberInteraction> = emptyList(),
   val products: List<Product>,
   val sales: List<Sale>,
   val withdrawals: List<Withdrawal>,

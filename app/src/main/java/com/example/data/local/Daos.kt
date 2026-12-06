@@ -145,6 +145,36 @@ interface FollowUpDao {
 }
 
 @Dao
+interface MemberInteractionDao {
+  @Query("SELECT * FROM member_interactions ORDER BY timestamp DESC, id DESC")
+  fun observeAll(): Flow<List<MemberInteractionEntity>>
+
+  @Query("SELECT * FROM member_interactions ORDER BY timestamp DESC, id DESC")
+  suspend fun getAllOnce(): List<MemberInteractionEntity>
+
+  @Query("SELECT * FROM member_interactions WHERE memberId = :memberId ORDER BY timestamp DESC, id DESC")
+  suspend fun getForMemberOnce(memberId: Long): List<MemberInteractionEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insert(entity: MemberInteractionEntity): Long
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(entities: List<MemberInteractionEntity>)
+
+  @Query("UPDATE member_interactions SET memberId = :targetMemberId WHERE memberId = :oldMemberId")
+  suspend fun reassignMember(oldMemberId: Long, targetMemberId: Long)
+
+  @Query("DELETE FROM member_interactions WHERE memberId = :memberId")
+  suspend fun deleteForMember(memberId: Long)
+
+  @Query("DELETE FROM member_interactions WHERE id = :id")
+  suspend fun deleteById(id: Long)
+
+  @Query("DELETE FROM member_interactions")
+  suspend fun deleteAll()
+}
+
+@Dao
 interface ActivityLogDao {
   @Query("SELECT * FROM activity_logs ORDER BY timestamp DESC, id DESC LIMIT 200")
   fun observeRecent(): Flow<List<ActivityLogEntity>>

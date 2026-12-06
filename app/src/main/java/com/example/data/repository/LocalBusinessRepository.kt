@@ -6,6 +6,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.ClientEntity
 import com.example.data.local.FollowUpEntity
 import com.example.data.local.MemberEntity
+import com.example.data.local.MemberInteractionEntity
 import com.example.data.local.PreferencesStore
 import com.example.data.local.ProductEntity
 import com.example.data.local.SaleEntity
@@ -16,8 +17,10 @@ import com.example.model.BackupSnapshot
 import com.example.model.Client
 import com.example.model.DeliveryStatus
 import com.example.model.FollowUp
+import com.example.model.InteractionChannel
 import com.example.model.InterestType
 import com.example.model.Member
+import com.example.model.MemberInteraction
 import com.example.model.MemberStatus
 import com.example.model.MembershipPack
 import com.example.model.MessageTemplate
@@ -27,6 +30,7 @@ import com.example.model.Sale
 import com.example.model.SaleStatus
 import com.example.model.Withdrawal
 import com.example.util.BusinessCalculations
+import com.example.util.CsvImportResult
 import com.example.util.Formatters
 import com.example.util.PasswordHasher
 import kotlinx.coroutines.flow.Flow
@@ -48,6 +52,7 @@ class LocalBusinessRepository(
 
   private val memberDao = database.memberDao()
   private val clientDao = database.clientDao()
+  private val interactionDao = database.memberInteractionDao()
   private val productDao = database.productDao()
   private val saleDao = database.saleDao()
   private val withdrawalDao = database.withdrawalDao()
@@ -67,6 +72,9 @@ class LocalBusinessRepository(
 
   override val clients: Flow<List<Client>> =
     clientDao.observeAll().map { list -> list.map { it.toDomain() } }
+
+  override val interactions: Flow<List<MemberInteraction>> =
+    interactionDao.observeAll().map { list -> list.map { it.toDomain() } }
 
   override val products: Flow<List<Product>> =
     productDao.observeAll().map { list -> list.map { it.toDomain() } }
@@ -231,8 +239,9 @@ class LocalBusinessRepository(
 
   /**
    * Automations triggered on member save:
-   * 1. When a NEW prospect is added (PROSPECT / CONTACTE), automatically creates a follow-up task.
-   * 2. When a prospect becomes a client/partner (INSCRIT / ACTIF), automatically creates their Client card.
+   * 1. When a NEW prospect is added in prospect pipeline stages, automatically creates a follow-up task.
+   * 2. When a prospect becomes CLIENT or PARTENAIRE, automatically creates their Client card.
+   * 3. Logs status changes and initial notes in member_interactions.
    */
   override suspend fun upsertMember(member: Member): Long {
     return database.withTransaction {
@@ -246,8 +255,41 @@ class LocalBusinessRepository(
       val label = if (isNew) "Nouveau filleul/prospect" else "Fiche filleul modifiée"
       logAction(label, "${member.name} (${member.status.label} • ${member.interestType.label})")
 
+      if (isNew) {
+        val initialSummary =
+          if (member.notes.isNotBlank()) {
+            "Fiche créée (${member.status.label}) : ${member.notes.trim()}"
+          } else {
+            "Contact ajouté avec le statut « ${member.status.label} »."
+          }
+        interactionDao.insert(
+          MemberInteractionEntity(
+            memberId = effectiveId,
+            timestamp = now,
+            channel = InteractionChannel.NOTE.name,
+            summary = initialSummary,
+          )
+        )
+      } else if (previous != null && previous.status != member.status) {
+        interactionDao.insert(
+          MemberInteractionEntity(
+            memberId = effectiveId,
+            timestamp = now,
+            channel = InteractionChannel.NOTE.name,
+            summary = "Statut modifié : ${previous.status.label} → ${member.status.label}.",
+          )
+        )
+      }
+
+      val isProspectStage =
+        member.status == MemberStatus.NOUVEAU ||
+          member.status == MemberStatus.CONTACTE ||
+          member.status == MemberStatus.INTERESSE ||
+          member.status == MemberStatus.EN_DISCUSSION ||
+          member.status == MemberStatus.A_RELANCER
+
       // Automation 1: New prospect -> auto-create follow-up task in 2 days
-      if (isNew && (member.status == MemberStatus.PROSPECT || member.status == MemberStatus.CONTACTE)) {
+      if (isNew && isProspectStage) {
         val followUpMsg =
           when (member.interestType) {
             InterestType.PRODUITS ->
@@ -273,12 +315,13 @@ class LocalBusinessRepository(
         )
       }
 
-      // Automation 2: Prospect converted to INSCRIT or ACTIF -> auto-create Client card if missing
-      val becameClientOrPartner =
-        (member.status == MemberStatus.INSCRIT || member.status == MemberStatus.ACTIF) &&
-          (previous == null ||
-            (previous.status != MemberStatus.INSCRIT && previous.status != MemberStatus.ACTIF))
-      if (becameClientOrPartner) {
+      // Automation 2: Prospect converted to CLIENT or PARTENAIRE -> auto-create Client card if missing
+      val isConverted =
+        member.status == MemberStatus.CLIENT || member.status == MemberStatus.PARTENAIRE
+      val wasConverted =
+        previous != null &&
+          (previous.status == MemberStatus.CLIENT || previous.status == MemberStatus.PARTENAIRE)
+      if (isConverted && !wasConverted) {
         ensureClientRecord(
           memberId = effectiveId,
           name = member.name,
@@ -320,11 +363,102 @@ class LocalBusinessRepository(
   }
 
   override suspend fun deleteMember(memberId: Long) {
-    val existing = memberDao.getById(memberId)
-    memberDao.deleteById(memberId)
-    if (existing != null) {
-      logAction("Filleul supprimé", existing.name)
+    database.withTransaction {
+      val existing = memberDao.getById(memberId)
+      interactionDao.deleteForMember(memberId)
+      memberDao.deleteById(memberId)
+      if (existing != null) {
+        logAction("Filleul supprimé", existing.name)
+      }
     }
+  }
+
+  override suspend fun mergeDuplicateMembers(keepId: Long, duplicateId: Long): Result<Unit> {
+    if (keepId == duplicateId) {
+      return Result.failure(IllegalArgumentException("Sélectionnez deux fiches distinctes."))
+    }
+    return database.withTransaction {
+      val keep =
+        memberDao.getById(keepId)?.toDomain()
+          ?: return@withTransaction Result.failure(IllegalArgumentException("Fiche principale introuvable."))
+      val dup =
+        memberDao.getById(duplicateId)?.toDomain()
+          ?: return@withTransaction Result.failure(IllegalArgumentException("Doublon introuvable."))
+
+      val mergedNotes =
+        listOf(keep.notes.trim(), dup.notes.trim())
+          .filter { it.isNotBlank() }
+          .distinct()
+          .joinToString("\n")
+      val mergedStatus =
+        when {
+          keep.status == MemberStatus.PARTENAIRE || dup.status == MemberStatus.PARTENAIRE ->
+            MemberStatus.PARTENAIRE
+          keep.status == MemberStatus.CLIENT || dup.status == MemberStatus.CLIENT ->
+            MemberStatus.CLIENT
+          else -> keep.status
+        }
+      val mergedMember =
+        keep.copy(
+          whatsappPhone = keep.whatsappPhone.ifBlank { dup.whatsappPhone },
+          country = keep.country.ifBlank { dup.country },
+          status = mergedStatus,
+          notes = mergedNotes,
+          lastActivityAt = maxOf(keep.lastActivityAt, dup.lastActivityAt, System.currentTimeMillis()),
+        )
+      memberDao.upsert(MemberEntity.fromDomain(mergedMember))
+
+      // Re-link interactions, follow-ups, sales, and client records to the kept member ID
+      interactionDao.reassignMember(oldMemberId = duplicateId, targetMemberId = keepId)
+      interactionDao.insert(
+        MemberInteractionEntity(
+          memberId = keepId,
+          timestamp = System.currentTimeMillis(),
+          channel = InteractionChannel.NOTE.name,
+          summary = "Doublon fusionné : fiche « ${dup.name} » (${dup.whatsappPhone}).",
+        )
+      )
+      followUpDao.getAllOnce().filter { it.memberId == duplicateId }.forEach { f ->
+        followUpDao.upsert(f.copy(memberId = keepId, clientName = mergedMember.name))
+      }
+      saleDao.getAllOnce().filter { it.memberId == duplicateId }.forEach { s ->
+        saleDao.upsert(s.copy(memberId = keepId))
+      }
+      clientDao.getByMemberId(duplicateId)?.let { dupClient ->
+        val keepClient = clientDao.getByMemberId(keepId)
+        if (keepClient != null) {
+          clientDao.upsert(
+            keepClient.copy(
+              totalOrders = keepClient.totalOrders + dupClient.totalOrders,
+              totalSpent = keepClient.totalSpent + dupClient.totalSpent,
+            )
+          )
+          clientDao.deleteById(dupClient.id)
+        } else {
+          clientDao.upsert(dupClient.copy(memberId = keepId))
+        }
+      }
+
+      memberDao.deleteById(duplicateId)
+      logAction("Doublon fusionné", "${dup.name} fusionné dans ${keep.name}.")
+      Result.success(Unit)
+    }
+  }
+
+  override suspend fun addInteraction(interaction: MemberInteraction): Long {
+    return database.withTransaction {
+      val now = interaction.timestamp
+      val savedId = interactionDao.insert(MemberInteractionEntity.fromDomain(interaction))
+      memberDao.getById(interaction.memberId)?.let { m ->
+        memberDao.upsert(m.copy(lastActivityAt = maxOf(m.lastActivityAt, now)))
+      }
+      logAction("Échange enregistré", "${interaction.channel.label} • ${interaction.summary.take(60)}")
+      savedId
+    }
+  }
+
+  override suspend fun deleteInteraction(interactionId: Long) {
+    interactionDao.deleteById(interactionId)
   }
 
   override suspend fun upsertClient(client: Client): Long {
@@ -429,14 +563,15 @@ class LocalBusinessRepository(
         )
       )
 
-      // If linked member was a prospect/contacted, mark as ACTIF
+      // If linked member wasn't yet CLIENT or PARTENAIRE, promote to CLIENT
       if (linkedMember != null &&
-        (linkedMember.status == MemberStatus.PROSPECT || linkedMember.status == MemberStatus.CONTACTE)
+        linkedMember.status != MemberStatus.CLIENT &&
+        linkedMember.status != MemberStatus.PARTENAIRE
       ) {
         memberDao.upsert(
           MemberEntity.fromDomain(
             linkedMember.copy(
-              status = MemberStatus.ACTIF,
+              status = MemberStatus.CLIENT,
               lastActivityAt = System.currentTimeMillis(),
             )
           )
@@ -554,6 +689,14 @@ class LocalBusinessRepository(
       memberDao.getById(current.memberId)?.let { m ->
         memberDao.upsert(m.copy(lastActivityAt = now))
       }
+      interactionDao.insert(
+        MemberInteractionEntity(
+          memberId = current.memberId,
+          timestamp = now,
+          channel = InteractionChannel.WHATSAPP.name,
+          summary = "Relance effectuée : ${current.message.take(120)}",
+        )
+      )
     }
     logAction("Relance effectuée", current.clientName)
   }
@@ -569,7 +712,7 @@ class LocalBusinessRepository(
   override suspend fun exportBackupJson(): String {
     val snapshot =
       BackupSnapshot(
-        schemaVersion = 2,
+        schemaVersion = 3,
         exportedAt = System.currentTimeMillis(),
         settings = settings.first(),
         countries = countries.first(),
@@ -578,6 +721,7 @@ class LocalBusinessRepository(
         templates = templates.first(),
         members = memberDao.getAllOnce().map { it.toDomain() },
         clients = clientDao.getAllOnce().map { it.toDomain() },
+        interactions = interactionDao.getAllOnce().map { it.toDomain() },
         products = productDao.getAllOnce().map { it.toDomain() },
         sales = saleDao.getAllOnce().map { it.toDomain() },
         withdrawals = withdrawalDao.getAllOnce().map { it.toDomain() },
@@ -594,6 +738,7 @@ class LocalBusinessRepository(
       database.withTransaction {
         memberDao.deleteAll()
         clientDao.deleteAll()
+        interactionDao.deleteAll()
         productDao.deleteAll()
         saleDao.deleteAll()
         withdrawalDao.deleteAll()
@@ -602,6 +747,7 @@ class LocalBusinessRepository(
 
         memberDao.insertAll(snapshot.members.map { MemberEntity.fromDomain(it) })
         clientDao.insertAll(snapshot.clients.map { ClientEntity.fromDomain(it) })
+        interactionDao.insertAll(snapshot.interactions.map { MemberInteractionEntity.fromDomain(it) })
         productDao.insertAll(snapshot.products.map { ProductEntity.fromDomain(it) })
         saleDao.insertAll(snapshot.sales.map { SaleEntity.fromDomain(it) })
         withdrawalDao.insertAll(snapshot.withdrawals.map { WithdrawalEntity.fromDomain(it) })
@@ -626,6 +772,81 @@ class LocalBusinessRepository(
     return BusinessCalculations.buildMembersCsv(allMembers)
   }
 
+  override suspend fun importMembersCsv(
+    rawCsv: String,
+    skipDuplicates: Boolean,
+  ): Result<CsvImportResult> {
+    return runCatching {
+      val currentSettings = settings.first()
+      val availableCountries = countries.first()
+      val availablePacks = packs.first()
+      val defaultCountry =
+        currentSettings.userCountry.ifBlank { availableCountries.firstOrNull() ?: "Côte d'Ivoire" }
+      val defaultPack = availablePacks.firstOrNull()?.name ?: "Étudiant"
+
+      val parsed =
+        BusinessCalculations.parseMembersCsv(
+          rawCsv = rawCsv,
+          defaultCountry = defaultCountry,
+          defaultPack = defaultPack,
+        )
+      if (parsed.parsedMembers.isEmpty() && parsed.invalidRowsCount == 0) {
+        throw IllegalArgumentException("Le fichier CSV ne contient aucun contact exploitable.")
+      }
+
+      database.withTransaction {
+        val existingList = memberDao.getAllOnce().map { it.toDomain() }.toMutableList()
+        val updatedCountries = availableCountries.toMutableList()
+        var importedCount = 0
+        var skippedDuplicatesCount = 0
+
+        parsed.parsedMembers.forEach { candidate ->
+          val isDup = existingList.any { BusinessCalculations.isPotentialDuplicate(candidate, it) }
+          if (skipDuplicates && isDup) {
+            skippedDuplicatesCount++
+          } else {
+            val savedId = memberDao.upsert(MemberEntity.fromDomain(candidate))
+            val saved = candidate.copy(id = savedId)
+            existingList.add(saved)
+            importedCount++
+
+            if (candidate.country.isNotBlank() &&
+              updatedCountries.none { it.equals(candidate.country, ignoreCase = true) }
+            ) {
+              updatedCountries.add(candidate.country)
+            }
+
+            if (candidate.status == MemberStatus.CLIENT || candidate.status == MemberStatus.PARTENAIRE) {
+              ensureClientRecord(
+                memberId = savedId,
+                name = candidate.name,
+                phone = candidate.whatsappPhone,
+                country = candidate.country,
+                interestType = candidate.interestType,
+                notes = candidate.notes,
+              )
+            }
+          }
+        }
+
+        if (updatedCountries.size > availableCountries.size) {
+          preferencesStore.saveCountries(updatedCountries)
+        }
+
+        logAction(
+          "Import CSV contacts",
+          "$importedCount importé(s), $skippedDuplicatesCount doublon(s) ignoré(s), ${parsed.invalidRowsCount} ligne(s) invalide(s).",
+        )
+
+        CsvImportResult(
+          importedCount = importedCount,
+          skippedDuplicatesCount = skippedDuplicatesCount,
+          invalidRowsCount = parsed.invalidRowsCount,
+        )
+      }
+    }
+  }
+
   override suspend fun exportSalesCsv(): String {
     val allSales = saleDao.getAllOnce().map { it.toDomain() }
     logAction("Export CSV ventes", "${allSales.size} ventes exportées.")
@@ -643,6 +864,7 @@ class LocalBusinessRepository(
     database.withTransaction {
       memberDao.deleteAll()
       clientDao.deleteAll()
+      interactionDao.deleteAll()
       productDao.deleteAll()
       saleDao.deleteAll()
       withdrawalDao.deleteAll()

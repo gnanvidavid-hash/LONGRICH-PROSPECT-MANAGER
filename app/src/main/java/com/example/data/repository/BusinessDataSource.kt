@@ -6,11 +6,13 @@ import com.example.model.BackupSnapshot
 import com.example.model.Client
 import com.example.model.FollowUp
 import com.example.model.Member
+import com.example.model.MemberInteraction
 import com.example.model.MembershipPack
 import com.example.model.MessageTemplate
 import com.example.model.Product
 import com.example.model.Sale
 import com.example.model.Withdrawal
+import com.example.util.CsvImportResult
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -27,6 +29,7 @@ interface BusinessDataSource {
   val templates: Flow<List<MessageTemplate>>
   val members: Flow<List<Member>>
   val clients: Flow<List<Client>>
+  val interactions: Flow<List<MemberInteraction>>
   val products: Flow<List<Product>>
   val sales: Flow<List<Sale>>
   val withdrawals: Flow<List<Withdrawal>>
@@ -62,6 +65,10 @@ interface BusinessDataSource {
 
   suspend fun upsertMember(member: Member): Long
   suspend fun deleteMember(memberId: Long)
+  suspend fun mergeDuplicateMembers(keepId: Long, duplicateId: Long): Result<Unit>
+
+  suspend fun addInteraction(interaction: MemberInteraction): Long
+  suspend fun deleteInteraction(interactionId: Long)
 
   suspend fun upsertClient(client: Client): Long
   suspend fun deleteClient(clientId: Long)
@@ -84,6 +91,7 @@ interface BusinessDataSource {
   suspend fun exportBackupJson(): String
   suspend fun importBackupJson(rawJson: String): Result<Unit>
   suspend fun exportMembersCsv(): String
+  suspend fun importMembersCsv(rawCsv: String, skipDuplicates: Boolean = true): Result<CsvImportResult>
   suspend fun exportSalesCsv(): String
   suspend fun exportCommissionsCsv(): String
   suspend fun resetAllData()
