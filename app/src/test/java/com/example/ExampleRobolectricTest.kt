@@ -120,4 +120,58 @@ class ExampleRobolectricTest {
     assertTrue(repo.verifyPinForUser("uid_alpha", "54321"))
     assertFalse(repo.verifyPinForUser("uid_alpha", "99999"))
   }
+
+  @Test
+  fun `auth repository validates email password inputs cleanly in french`() = runBlocking {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+      FirebaseApp.initializeApp(context)
+    }
+    val authRepo = com.example.data.firebase.AuthRepository(com.google.firebase.auth.FirebaseAuth.getInstance())
+
+    val invalidEmailSignIn = authRepo.signInWithEmail("invalide", "123456")
+    assertTrue(invalidEmailSignIn is com.example.data.firebase.EmailAuthOutcome.Error)
+    assertTrue(
+      (invalidEmailSignIn as com.example.data.firebase.EmailAuthOutcome.Error)
+        .message
+        .contains("valide", ignoreCase = true)
+    )
+
+    val blankPasswordSignIn = authRepo.signInWithEmail("test@example.com", "")
+    assertTrue(blankPasswordSignIn is com.example.data.firebase.EmailAuthOutcome.Error)
+
+    val shortPasswordSignUp = authRepo.createAccountWithEmail("test@example.com", "123", "Awa", "Diallo")
+    assertTrue(shortPasswordSignUp is com.example.data.firebase.EmailAuthOutcome.Error)
+    assertTrue(
+      (shortPasswordSignUp as com.example.data.firebase.EmailAuthOutcome.Error)
+        .message
+        .contains("6 caractères")
+    )
+
+    val blankFirstNameSignUp = authRepo.createAccountWithEmail("test@example.com", "123456", "", "Diallo")
+    assertTrue(blankFirstNameSignUp is com.example.data.firebase.EmailAuthOutcome.Error)
+
+    val invalidReset = authRepo.sendPasswordResetEmail("bad-email")
+    assertTrue(invalidReset.isFailure)
+  }
+
+  @Test
+  fun `french error mapper translates email password auth error codes`() {
+    val cases =
+      listOf(
+        "ERROR_WRONG_PASSWORD" to "incorrect",
+        "ERROR_INVALID_CREDENTIAL" to "incorrect",
+        "ERROR_EMAIL_ALREADY_IN_USE" to "existe déjà",
+        "ERROR_WEAK_PASSWORD" to "au moins 6",
+        "ERROR_USER_NOT_FOUND" to "Aucun compte",
+        "ERROR_OPERATION_NOT_ALLOWED" to "activée",
+        "ERROR_INVALID_EMAIL" to "invalide",
+      )
+    cases.forEach { (code, expectedFragment) ->
+      val mapped =
+        com.example.data.firebase.toFrenchFirebaseMessage(
+          com.google.firebase.auth.FirebaseAuthException(code, "raw")
+        )
+      assertTrue("Code $code mapped to '$mapped'", mapped.contains(expectedFragment, ignoreCase = true))
+    }
+  }
 }

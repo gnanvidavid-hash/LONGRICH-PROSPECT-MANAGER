@@ -70,6 +70,7 @@ data class MainUiState(
   val profileError: String? = null,
   val isAdminUser: Boolean = false,
   val isAccountDisabled: Boolean = false,
+  val isEmailVerified: Boolean = true,
   val needsCountryOnboarding: Boolean = false,
   val hasPin: Boolean = false,
   val isPinLocked: Boolean = false,
@@ -164,6 +165,8 @@ class MainViewModel(
   private val _appCheckTestStatus = MutableStateFlow<String?>(null)
   val appCheckTestStatus: StateFlow<String?> = _appCheckTestStatus.asStateFlow()
 
+  private val _emailVerifiedOverride = MutableStateFlow<Boolean?>(null)
+
   private val _events = MutableSharedFlow<UiEvent>()
   val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
@@ -196,6 +199,7 @@ class MainViewModel(
     val isSyncing: Boolean,
     val syncStatus: String?,
     val adminUsersRes: Result<List<UserProfile>>,
+    val emailVerifiedOverride: Boolean?,
   )
 
   private val accountMetaFlow =
@@ -213,10 +217,13 @@ class MainViewModel(
         isSyncing = isSyncing,
         syncStatus = syncStatus,
         adminUsersRes = Result.success(emptyList()),
+        emailVerifiedOverride = null,
       )
-    }.combine(adminUsersFlow) { base, adminRes ->
-      base.copy(adminUsersRes = adminRes)
     }
+      .combine(adminUsersFlow) { base, adminRes -> base.copy(adminUsersRes = adminRes) }
+      .combine(_emailVerifiedOverride) { base, verifiedOverride ->
+        base.copy(emailVerifiedOverride = verifiedOverride)
+      }
 
   private data class CoreConfig(
     val settings: AppSettings,
@@ -333,14 +340,21 @@ class MainViewModel(
           profileErr == null &&
           (profile == null || profile.country.isBlank())
 
+      val resolvedEmailVerified =
+        meta.emailVerifiedOverride
+          ?: profile?.isEmailVerified
+          ?: authRepository.currentUser()?.isEmailVerified
+          ?: true
+
       MainUiState(
         isLoading = !profileLoaded,
         isProfileLoaded = profileLoaded,
         currentUid = currentUserId,
-        userProfile = profile,
+        userProfile = profile?.copy(isEmailVerified = resolvedEmailVerified),
         profileError = profileErr,
         isAdminUser = profile?.isAdmin == true,
         isAccountDisabled = profile != null && !profile.active,
+        isEmailVerified = resolvedEmailVerified,
         needsCountryOnboarding = needsOnboarding,
         hasPin = meta.hasPin,
         isPinLocked = meta.isPinLocked && meta.hasPin,
@@ -550,11 +564,56 @@ class MainViewModel(
   fun refreshEmailVerification() {
     viewModelScope.launch {
       val verified = authRepository.reloadEmailVerificationStatus()
+      _emailVerifiedOverride.value = verified
       _events.emit(
         UiEvent.ShowMessage(
-          if (verified) "Adresse e-mail vérifiée."
-          else "Adresse e-mail non vérifiée pour le moment."
+          if (verified) "Adresse e-mail vérifiée avec succès !"
+          else "Adresse e-mail non encore vérifiée. Cliquez sur le lien reçu par e-mail puis actualisez.",
+          isError = !verified,
         )
+      )
+    }
+  }
+
+  fun resendVerificationEmail() {
+    viewModelScope.launch {
+      val email = uiState.value.userProfile?.email ?: authRepository.currentUser()?.email.orEmpty()
+      val res = authRepository.sendEmailVerification()
+      res.fold(
+        onSuccess = {
+          _events.emit(
+            UiEvent.ShowMessage(
+              "E-mail de vérification envoyé à ${email.ifBlank { "votre adresse" }} (vérifiez aussi vos spams)."
+            )
+          )
+        },
+        onFailure = { err ->
+          _events.emit(UiEvent.ShowMessage(toFrenchFirebaseMessage(err), isError = true))
+        },
+      )
+    }
+  }
+
+  fun sendCurrentUserPasswordReset() {
+    val email =
+      (uiState.value.userProfile?.email ?: authRepository.currentUser()?.email.orEmpty()).trim()
+    if (email.isBlank()) {
+      viewModelScope.launch {
+        _events.emit(UiEvent.ShowMessage("Aucune adresse e-mail associée à ce compte.", isError = true))
+      }
+      return
+    }
+    viewModelScope.launch {
+      val res = authRepository.sendPasswordResetEmail(email)
+      res.fold(
+        onSuccess = {
+          _events.emit(
+            UiEvent.ShowMessage("E-mail de réinitialisation du mot de passe envoyé à $email.")
+          )
+        },
+        onFailure = { err ->
+          _events.emit(UiEvent.ShowMessage(toFrenchFirebaseMessage(err), isError = true))
+        },
       )
     }
   }

@@ -112,6 +112,8 @@ fun AdminScreen(
   onSetupOrChangePin: (String, String) -> Unit,
   onDisablePin: () -> Unit,
   onRefreshEmailVerification: () -> Unit,
+  onResendVerificationEmail: () -> Unit,
+  onSendPasswordReset: () -> Unit,
   onTestAppCheckToken: () -> Unit,
   onExportBackupJson: suspend () -> String,
   onImportBackupJson: (String) -> Unit,
@@ -218,6 +220,8 @@ fun AdminScreen(
           onSetupOrChangePin = onSetupOrChangePin,
           onDisablePin = onDisablePin,
           onRefreshEmailVerification = onRefreshEmailVerification,
+          onResendVerificationEmail = onResendVerificationEmail,
+          onSendPasswordReset = onSendPasswordReset,
           onTestAppCheckToken = onTestAppCheckToken,
         )
     }
@@ -1295,6 +1299,8 @@ private fun AdminSecurityAndJournalTab(
   onSetupOrChangePin: (String, String) -> Unit,
   onDisablePin: () -> Unit,
   onRefreshEmailVerification: () -> Unit,
+  onResendVerificationEmail: () -> Unit,
+  onSendPasswordReset: () -> Unit,
   onTestAppCheckToken: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -1405,13 +1411,32 @@ private fun AdminSecurityAndJournalTab(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            OutlinedButton(
+              onClick = onRefreshEmailVerification,
+              modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
+            ) {
+              Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Actualiser e-mail", maxLines = 1)
+            }
+            if (!uiState.isEmailVerified) {
+              OutlinedButton(
+                onClick = onResendVerificationEmail,
+                modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
+              ) {
+                Text("Renvoyer lien", maxLines = 1)
+              }
+            }
+          }
           OutlinedButton(
-            onClick = onRefreshEmailVerification,
+            onClick = onSendPasswordReset,
             modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
           ) {
-            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Actualiser le statut de vérification e-mail")
+            Text("Réinitialiser mon mot de passe par e-mail")
           }
         }
       }

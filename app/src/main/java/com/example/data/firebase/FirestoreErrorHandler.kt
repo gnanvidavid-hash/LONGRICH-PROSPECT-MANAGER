@@ -87,6 +87,21 @@ fun toFrenchFirebaseMessage(exception: Throwable): String {
   val authEx = causes.filterIsInstance<FirebaseAuthException>().firstOrNull()
   if (authEx != null) {
     return when (authEx.errorCode) {
+      "ERROR_INVALID_EMAIL" ->
+        "Adresse e-mail invalide. Vérifiez le format (ex : nom@domaine.com)."
+      "ERROR_WRONG_PASSWORD",
+      "ERROR_INVALID_CREDENTIAL" ->
+        "E-mail ou mot de passe incorrect."
+      "ERROR_USER_NOT_FOUND" ->
+        "Aucun compte trouvé pour cette adresse e-mail."
+      "ERROR_EMAIL_ALREADY_IN_USE" ->
+        "Un compte existe déjà avec cette adresse e-mail. Connectez-vous ou réinitialisez votre mot de passe."
+      "ERROR_WEAK_PASSWORD" ->
+        "Mot de passe trop faible. Utilisez au moins 6 caractères."
+      "ERROR_OPERATION_NOT_ALLOWED" ->
+        "Cette méthode de connexion n'est pas activée dans Firebase Console > Authentication."
+      "ERROR_REQUIRES_RECENT_LOGIN" ->
+        "Par sécurité, veuillez vous reconnecter avant d'effectuer cette opération."
       "ERROR_NETWORK_REQUEST_FAILED" ->
         "Erreur réseau. Vérifiez votre connexion Internet puis réessayez."
       "ERROR_USER_DISABLED" ->
@@ -97,7 +112,7 @@ fun toFrenchFirebaseMessage(exception: Throwable): String {
       "ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL" ->
         "Un compte existe déjà avec cette adresse e-mail via une autre méthode de connexion."
       "ERROR_TOO_MANY_REQUESTS" ->
-        "Trop de tentatives. Veuillez patienter quelques instants."
+        "Trop de tentatives. Veuillez patienter quelques instants avant de réessayer."
       else -> authEx.localizedMessage ?: "Erreur d'authentification Firebase (${authEx.errorCode})."
     }
   }

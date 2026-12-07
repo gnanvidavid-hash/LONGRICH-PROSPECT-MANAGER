@@ -18,6 +18,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -35,6 +36,11 @@ sealed interface GoogleSignInOutcome {
   data class Error(val message: String) : GoogleSignInOutcome
 }
 
+sealed interface EmailAuthOutcome {
+  data class Success(val user: FirebaseUser, val verificationEmailSent: Boolean = false) : EmailAuthOutcome
+  data class Error(val message: String) : EmailAuthOutcome
+}
+
 class AuthRepository(
   private val auth: FirebaseAuth = Firebase.auth,
 ) {
@@ -49,6 +55,113 @@ class AuthRepository(
       auth.addAuthStateListener(listener)
       awaitClose { auth.removeAuthStateListener(listener) }
     }
+
+  suspend fun signInWithEmail(email: String, password: String): EmailAuthOutcome {
+    val cleanEmail = email.trim()
+    if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
+      return EmailAuthOutcome.Error("Veuillez saisir une adresse e-mail valide.")
+    }
+    if (password.isBlank()) {
+      return EmailAuthOutcome.Error("Veuillez saisir votre mot de passe.")
+    }
+    return try {
+      val result = auth.signInWithEmailAndPassword(cleanEmail, password).await()
+      val user = result.user
+      if (user != null) {
+        EmailAuthOutcome.Success(user)
+      } else {
+        EmailAuthOutcome.Error("Connexion réussie, mais session Firebase vide.")
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(AUTH_TAG, "Email sign-in failed", e)
+      EmailAuthOutcome.Error(toFrenchFirebaseMessage(e))
+    }
+  }
+
+  suspend fun createAccountWithEmail(
+    email: String,
+    password: String,
+    firstName: String,
+    lastName: String,
+  ): EmailAuthOutcome {
+    val cleanEmail = email.trim()
+    val cleanFirst = firstName.trim()
+    val cleanLast = lastName.trim()
+    if (cleanFirst.isBlank()) {
+      return EmailAuthOutcome.Error("Veuillez saisir votre prénom.")
+    }
+    if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
+      return EmailAuthOutcome.Error("Veuillez saisir une adresse e-mail valide.")
+    }
+    if (password.length < 6) {
+      return EmailAuthOutcome.Error("Le mot de passe doit contenir au moins 6 caractères.")
+    }
+    return try {
+      val result = auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+      val user = result.user
+        ?: return EmailAuthOutcome.Error("Compte créé, mais session Firebase introuvable.")
+
+      val fullName = listOf(cleanFirst, cleanLast).filter { it.isNotEmpty() }.joinToString(" ")
+      if (fullName.isNotBlank()) {
+        runCatching {
+          val profileUpdates =
+            UserProfileChangeRequest.Builder().setDisplayName(fullName).build()
+          user.updateProfile(profileUpdates).await()
+        }.onFailure { err ->
+          Log.w(AUTH_TAG, "Failed to update Firebase displayName: ${err.message}")
+        }
+      }
+
+      val verificationSent =
+        runCatching {
+          user.sendEmailVerification().await()
+          true
+        }.getOrElse { err ->
+          Log.w(AUTH_TAG, "Failed to send verification email: ${err.message}")
+          false
+        }
+
+      EmailAuthOutcome.Success(user = user, verificationEmailSent = verificationSent)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(AUTH_TAG, "Email sign-up failed", e)
+      EmailAuthOutcome.Error(toFrenchFirebaseMessage(e))
+    }
+  }
+
+  suspend fun sendEmailVerification(): Result<Unit> {
+    val user =
+      auth.currentUser
+        ?: return Result.failure(IllegalStateException("Aucun utilisateur connecté."))
+    return try {
+      user.sendEmailVerification().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(AUTH_TAG, "Resend verification email failed: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun sendPasswordResetEmail(email: String): Result<Unit> {
+    val cleanEmail = email.trim()
+    if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
+      return Result.failure(IllegalArgumentException("Veuillez saisir une adresse e-mail valide."))
+    }
+    return try {
+      auth.sendPasswordResetEmail(cleanEmail).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(AUTH_TAG, "Password reset email failed: ${e.message}")
+      Result.failure(e)
+    }
+  }
 
   suspend fun attemptAutoSignIn(context: Context): FirebaseUser? {
     auth.currentUser?.let { return it }
@@ -127,7 +240,7 @@ class AuthRepository(
     } catch (e: NoCredentialException) {
       Log.w(AUTH_TAG, "No Google credential available on device: ${e.message}", e)
       GoogleSignInOutcome.Error(
-        "Aucun compte Google disponible sur cet appareil. Ajoutez un compte Google dans les paramètres Android ou vérifiez le SHA-1 dans Firebase Console."
+        "Aucun compte Google disponible sur cet appareil. Utilisez la connexion par e-mail/mot de passe ou ajoutez un compte Google."
       )
     } catch (e: Exception) {
       Log.e(AUTH_TAG, "Google Sign-In failed", e)

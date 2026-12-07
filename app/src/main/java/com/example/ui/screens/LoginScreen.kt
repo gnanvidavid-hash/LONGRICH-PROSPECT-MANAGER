@@ -26,19 +26,24 @@ import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,11 +51,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -62,22 +71,147 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.firebase.AuthRepository
+import com.example.data.firebase.EmailAuthOutcome
 import com.example.data.firebase.GoogleSignInOutcome
+import com.example.data.firebase.toFrenchFirebaseMessage
 import com.example.model.UserProfile
+import com.example.ui.components.PasswordField
+import com.example.ui.theme.StatusSuccess
 import kotlinx.coroutines.launch
 
+data class PendingRegistration(
+  val country: String,
+  val firstName: String,
+  val lastName: String,
+  val verificationEmailSent: Boolean = false,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FirebaseAuthScreen(
   authRepository: AuthRepository,
+  onPrepareRegistration: (PendingRegistration) -> Unit,
   onAuthSuccess: () -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  var isSigningIn by rememberSaveable { mutableStateOf(false) }
+
+  var selectedMode by rememberSaveable { mutableIntStateOf(0) } // 0 = Connexion, 1 = Création
+  var isSubmitting by rememberSaveable { mutableStateOf(false) }
   var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+  var infoMessage by rememberSaveable { mutableStateOf<String?>(null) }
+
+  // Login state
+  var loginEmail by rememberSaveable { mutableStateOf("") }
+  var loginPassword by rememberSaveable { mutableStateOf("") }
+
+  // Sign-up state (Country entered FIRST before creating account)
+  var signupCountry by rememberSaveable { mutableStateOf("") }
+  var signupFirstName by rememberSaveable { mutableStateOf("") }
+  var signupLastName by rememberSaveable { mutableStateOf("") }
+  var signupEmail by rememberSaveable { mutableStateOf("") }
+  var signupPassword by rememberSaveable { mutableStateOf("") }
+  var signupConfirmPassword by rememberSaveable { mutableStateOf("") }
+
+  // Forgot password dialog state
+  var showForgotPasswordDialog by rememberSaveable { mutableStateOf(false) }
+  var resetEmail by rememberSaveable { mutableStateOf("") }
+  var resetError by rememberSaveable { mutableStateOf<String?>(null) }
+  var isSendingReset by rememberSaveable { mutableStateOf(false) }
+
+  fun submitEmailSignIn() {
+    if (isSubmitting) return
+    errorMessage = null
+    infoMessage = null
+    isSubmitting = true
+    scope.launch {
+      when (val outcome = authRepository.signInWithEmail(loginEmail, loginPassword)) {
+        is EmailAuthOutcome.Success -> {
+          isSubmitting = false
+          onAuthSuccess()
+        }
+        is EmailAuthOutcome.Error -> {
+          isSubmitting = false
+          errorMessage = outcome.message
+        }
+      }
+    }
+  }
+
+  fun submitEmailSignUp() {
+    if (isSubmitting) return
+    errorMessage = null
+    infoMessage = null
+
+    val cleanCountry = signupCountry.trim()
+    val cleanFirst = signupFirstName.trim()
+    val cleanLast = signupLastName.trim()
+    val cleanEmail = signupEmail.trim()
+
+    when {
+      cleanCountry.isBlank() -> {
+        errorMessage = "Avant de créer votre compte, veuillez écrire le nom de votre pays."
+        return
+      }
+      cleanFirst.isBlank() -> {
+        errorMessage = "Veuillez saisir votre prénom."
+        return
+      }
+      cleanEmail.isBlank() || !cleanEmail.contains("@") -> {
+        errorMessage = "Veuillez saisir une adresse e-mail valide."
+        return
+      }
+      signupPassword.length < 6 -> {
+        errorMessage = "Le mot de passe doit contenir au moins 6 caractères."
+        return
+      }
+      signupPassword != signupConfirmPassword -> {
+        errorMessage = "Les deux mots de passe ne correspondent pas."
+        return
+      }
+    }
+
+    isSubmitting = true
+    onPrepareRegistration(
+      PendingRegistration(
+        country = cleanCountry,
+        firstName = cleanFirst,
+        lastName = cleanLast,
+      )
+    )
+    scope.launch {
+      when (
+        val outcome =
+          authRepository.createAccountWithEmail(
+            email = cleanEmail,
+            password = signupPassword,
+            firstName = cleanFirst,
+            lastName = cleanLast,
+          )
+      ) {
+        is EmailAuthOutcome.Success -> {
+          onPrepareRegistration(
+            PendingRegistration(
+              country = cleanCountry,
+              firstName = cleanFirst,
+              lastName = cleanLast,
+              verificationEmailSent = outcome.verificationEmailSent,
+            )
+          )
+          isSubmitting = false
+          onAuthSuccess()
+        }
+        is EmailAuthOutcome.Error -> {
+          isSubmitting = false
+          errorMessage = outcome.message
+        }
+      }
+    }
+  }
 
   AuthBackdrop(
     icon = {
@@ -88,7 +222,7 @@ fun FirebaseAuthScreen(
         modifier = Modifier.padding(16.dp).size(36.dp),
       )
     },
-    subtitle = "Connexion sécurisée Firebase & synchronisation Cloud Firestore",
+    subtitle = "Authentification Firebase & synchronisation Cloud Firestore",
   ) {
     Card(
       modifier = Modifier.fillMaxWidth(),
@@ -96,37 +230,53 @@ fun FirebaseAuthScreen(
       elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Text(text = "Se connecter", style = MaterialTheme.typography.titleLarge)
-        Text(
-          text =
-            "Connectez-vous avec votre compte Google via Firebase Authentication. Votre session reste active après fermeture de l'application et vos prospects, ventes et relances sont sauvegardés dans Cloud Firestore.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        SecondaryTabRow(selectedTabIndex = selectedMode) {
+          Tab(
+            selected = selectedMode == 0,
+            onClick = {
+              selectedMode = 0
+              errorMessage = null
+            },
+            text = { Text("Se connecter") },
+            modifier = Modifier.testTag("auth_tab_login"),
+          )
+          Tab(
+            selected = selectedMode == 1,
+            onClick = {
+              selectedMode = 1
+              errorMessage = null
+            },
+            text = { Text("Créer un compte") },
+            modifier = Modifier.testTag("auth_tab_signup"),
+          )
+        }
 
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        if (infoMessage != null) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = StatusSuccess.copy(alpha = 0.14f),
+            modifier = Modifier.fillMaxWidth(),
           ) {
-            Icon(
-              imageVector = Icons.Filled.CloudDone,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-              text = "Session persistante • Isolation multi-utilisateurs • Protection App Check",
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = null,
+                tint = StatusSuccess,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = infoMessage!!,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodySmall,
+              )
+            }
           }
         }
 
@@ -145,55 +295,320 @@ fun FirebaseAuthScreen(
           }
         }
 
-        Button(
+        if (selectedMode == 0) {
+          OutlinedTextField(
+            value = loginEmail,
+            onValueChange = {
+              loginEmail = it
+              errorMessage = null
+            },
+            label = { Text("Adresse e-mail") },
+            leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
+            keyboardOptions =
+              KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("login_email_input"),
+          )
+
+          PasswordField(
+            value = loginPassword,
+            onValueChange = {
+              loginPassword = it
+              errorMessage = null
+            },
+            label = "Mot de passe",
+            fieldTestTag = "login_password_input",
+            toggleTestTag = "login_password_toggle",
+            imeAction = ImeAction.Done,
+            onDone = { submitEmailSignIn() },
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+          ) {
+            TextButton(
+              onClick = {
+                resetEmail = loginEmail.trim()
+                resetError = null
+                showForgotPasswordDialog = true
+              },
+              modifier = Modifier.testTag("forgot_password_button"),
+            ) {
+              Text("Mot de passe oublié ?")
+            }
+          }
+
+          Button(
+            onClick = { submitEmailSignIn() },
+            enabled = !isSubmitting,
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(50.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("email_sign_in_button"),
+            shape = RoundedCornerShape(14.dp),
+          ) {
+            if (isSubmitting) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = MaterialTheme.colorScheme.onPrimary,
+                strokeWidth = 2.dp,
+              )
+              Spacer(modifier = Modifier.width(10.dp))
+              Text("Connexion...")
+            } else {
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.Login,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("Se connecter", style = MaterialTheme.typography.labelLarge)
+            }
+          }
+        } else {
+          // Sign-up mode: Country MUST be written first before creating account
+          Text(
+            text = "Écrivez votre pays avant de créer votre compte Firebase.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+
+          OutlinedTextField(
+            value = signupCountry,
+            onValueChange = {
+              signupCountry = it
+              errorMessage = null
+            },
+            label = { Text("Votre pays *") },
+            placeholder = { Text("Ex : Côte d'Ivoire, Bénin, Sénégal...") },
+            leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("signup_country_input"),
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            OutlinedTextField(
+              value = signupFirstName,
+              onValueChange = {
+                signupFirstName = it
+                errorMessage = null
+              },
+              label = { Text("Prénom *") },
+              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+              singleLine = true,
+              modifier = Modifier.weight(1f).testTag("signup_firstname_input"),
+            )
+            OutlinedTextField(
+              value = signupLastName,
+              onValueChange = {
+                signupLastName = it
+                errorMessage = null
+              },
+              label = { Text("Nom") },
+              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+              singleLine = true,
+              modifier = Modifier.weight(1f).testTag("signup_lastname_input"),
+            )
+          }
+
+          OutlinedTextField(
+            value = signupEmail,
+            onValueChange = {
+              signupEmail = it
+              errorMessage = null
+            },
+            label = { Text("Adresse e-mail *") },
+            leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
+            keyboardOptions =
+              KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("signup_email_input"),
+          )
+
+          PasswordField(
+            value = signupPassword,
+            onValueChange = {
+              signupPassword = it
+              errorMessage = null
+            },
+            label = "Mot de passe (6 caractères min.) *",
+            fieldTestTag = "signup_password_input",
+            toggleTestTag = "signup_password_toggle",
+            imeAction = ImeAction.Next,
+          )
+
+          PasswordField(
+            value = signupConfirmPassword,
+            onValueChange = {
+              signupConfirmPassword = it
+              errorMessage = null
+            },
+            label = "Confirmer le mot de passe *",
+            fieldTestTag = "signup_confirm_password_input",
+            toggleTestTag = "signup_confirm_password_toggle",
+            imeAction = ImeAction.Done,
+            onDone = { submitEmailSignUp() },
+          )
+
+          Button(
+            onClick = { submitEmailSignUp() },
+            enabled = !isSubmitting,
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(50.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("create_account_button"),
+            shape = RoundedCornerShape(14.dp),
+          ) {
+            if (isSubmitting) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = MaterialTheme.colorScheme.onPrimary,
+                strokeWidth = 2.dp,
+              )
+              Spacer(modifier = Modifier.width(10.dp))
+              Text("Création en cours...")
+            } else {
+              Icon(
+                imageVector = Icons.Filled.PersonAdd,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("Créer mon compte", style = MaterialTheme.typography.labelLarge)
+            }
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          HorizontalDivider(modifier = Modifier.weight(1f))
+          Text(
+            text = "ou",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          HorizontalDivider(modifier = Modifier.weight(1f))
+        }
+
+        OutlinedButton(
           onClick = {
-            if (isSigningIn) return@Button
-            isSigningIn = true
+            if (isSubmitting) return@OutlinedButton
+            isSubmitting = true
             errorMessage = null
+            infoMessage = null
             scope.launch {
               when (val outcome = authRepository.signInWithGoogle(context)) {
                 is GoogleSignInOutcome.Success -> {
-                  isSigningIn = false
+                  isSubmitting = false
                   onAuthSuccess()
                 }
                 is GoogleSignInOutcome.Cancelled -> {
-                  isSigningIn = false
+                  isSubmitting = false
                 }
                 is GoogleSignInOutcome.Error -> {
-                  isSigningIn = false
+                  isSubmitting = false
                   errorMessage = outcome.message
                 }
               }
             }
           },
-          enabled = !isSigningIn,
+          enabled = !isSubmitting,
           modifier =
             Modifier.fillMaxWidth()
-              .height(52.dp)
+              .height(48.dp)
               .minimumInteractiveComponentSize()
               .testTag("google_sign_in_button"),
           shape = RoundedCornerShape(14.dp),
         ) {
-          if (isSigningIn) {
-            CircularProgressIndicator(
-              modifier = Modifier.size(22.dp),
-              color = MaterialTheme.colorScheme.onPrimary,
-              strokeWidth = 2.dp,
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text("Connexion en cours...")
-          } else {
-            Icon(
-              imageVector = Icons.AutoMirrored.Filled.Login,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Se connecter avec Google", style = MaterialTheme.typography.labelLarge)
-          }
+          Icon(
+            imageVector = Icons.Filled.CloudDone,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text("Continuer avec Google", style = MaterialTheme.typography.labelLarge)
         }
       }
     }
+  }
+
+  if (showForgotPasswordDialog) {
+    AlertDialog(
+      onDismissRequest = { if (!isSendingReset) showForgotPasswordDialog = false },
+      title = { Text("Réinitialiser le mot de passe") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text =
+              "Saisissez votre adresse e-mail Firebase. Vous recevrez un lien sécurisé pour choisir un nouveau mot de passe.",
+            style = MaterialTheme.typography.bodySmall,
+          )
+          OutlinedTextField(
+            value = resetEmail,
+            onValueChange = {
+              resetEmail = it
+              resetError = null
+            },
+            label = { Text("Adresse e-mail") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("forgot_password_email_input"),
+          )
+          if (resetError != null) {
+            Text(
+              text = resetError!!,
+              color = MaterialTheme.colorScheme.error,
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (isSendingReset) return@Button
+            isSendingReset = true
+            resetError = null
+            scope.launch {
+              val res = authRepository.sendPasswordResetEmail(resetEmail)
+              isSendingReset = false
+              res.fold(
+                onSuccess = {
+                  showForgotPasswordDialog = false
+                  infoMessage =
+                    "E-mail de réinitialisation envoyé à ${resetEmail.trim()} (vérifiez aussi vos spams)."
+                },
+                onFailure = { err ->
+                  resetError = toFrenchFirebaseMessage(err)
+                },
+              )
+            }
+          },
+          enabled = !isSendingReset,
+          modifier = Modifier.testTag("forgot_password_submit_btn"),
+        ) {
+          Text(if (isSendingReset) "Envoi..." else "Envoyer le lien")
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { showForgotPasswordDialog = false },
+          enabled = !isSendingReset,
+        ) {
+          Text("Annuler")
+        }
+      },
+    )
   }
 }
 
@@ -607,7 +1022,7 @@ private fun AuthBackdrop(
       content()
 
       Text(
-        text = "Verrouillage automatique actif après 5 minutes d'inactivité (si code PIN configuré).",
+        text = "Votre session Firebase reste active après fermeture. Vous pouvez aussi configurer un code PIN de déverrouillage rapide.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,

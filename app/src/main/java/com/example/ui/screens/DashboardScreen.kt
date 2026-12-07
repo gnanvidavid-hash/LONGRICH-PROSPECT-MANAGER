@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonSearch
@@ -102,6 +104,9 @@ fun DashboardScreen(
   onLock: () -> Unit,
   onSignOut: () -> Unit,
   onSyncCloudNow: () -> Unit,
+  onRefreshEmailVerification: () -> Unit,
+  onResendVerificationEmail: () -> Unit,
+  onSendPasswordReset: () -> Unit,
   onSetupOrChangePin: (String, String) -> Unit,
   onDisablePin: () -> Unit,
   onOpenAdmin: () -> Unit,
@@ -258,6 +263,17 @@ fun DashboardScreen(
                 modifier = Modifier.testTag("dashboard_lock_menu_item"),
               )
               DropdownMenuItem(
+                text = { Text("Réinitialiser le mot de passe") },
+                leadingIcon = {
+                  Icon(imageVector = Icons.Filled.LockReset, contentDescription = null)
+                },
+                onClick = {
+                  showOverflowMenu = false
+                  onSendPasswordReset()
+                },
+                modifier = Modifier.testTag("dashboard_reset_password_menu_item"),
+              )
+              DropdownMenuItem(
                 text = { Text("Se déconnecter") },
                 leadingIcon = {
                   Icon(
@@ -271,6 +287,64 @@ fun DashboardScreen(
                 },
                 modifier = Modifier.testTag("dashboard_sign_out_menu_item"),
               )
+            }
+          }
+        }
+      }
+    }
+
+    // Email verification prompt banner when signed in with unverified email
+    if (!uiState.isEmailVerified) {
+      item {
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = StatusWarning.copy(alpha = 0.14f),
+          border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.45f)),
+          modifier = Modifier.fillMaxWidth().testTag("dashboard_email_verification_banner"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.MarkEmailUnread,
+                contentDescription = null,
+                tint = StatusWarning,
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "Adresse e-mail non vérifiée",
+                  style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                  text =
+                    "Cliquez sur le lien reçu à ${uiState.userProfile?.email.orEmpty().ifBlank { "votre adresse" }} puis appuyez sur Actualiser.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Button(
+                onClick = onRefreshEmailVerification,
+                modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("verify_email_refresh_btn"),
+              ) {
+                Text("J'ai vérifié", maxLines = 1)
+              }
+              OutlinedButton(
+                onClick = onResendVerificationEmail,
+                modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("verify_email_resend_btn"),
+              ) {
+                Text("Renvoyer", maxLines = 1)
+              }
             }
           }
         }

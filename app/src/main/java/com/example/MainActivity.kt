@@ -81,6 +81,7 @@ import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FirebaseAuthScreen
 import com.example.ui.screens.FollowUpsScreen
 import com.example.ui.screens.MembersScreen
+import com.example.ui.screens.PendingRegistration
 import com.example.ui.screens.PinLockScreen
 import com.example.ui.screens.ProfileLoadErrorScreen
 import com.example.ui.screens.SalesScreen
@@ -129,6 +130,7 @@ class MainActivity : ComponentActivity() {
       var isCheckingInitialAuth by remember {
         mutableStateOf(authRepository.currentUser() == null)
       }
+      var pendingRegistration by remember { mutableStateOf<PendingRegistration?>(null) }
 
       LaunchedEffect(Unit) {
         if (authRepository.currentUser() == null) {
@@ -147,6 +149,7 @@ class MainActivity : ComponentActivity() {
         LongrichProTheme {
           FirebaseAuthScreen(
             authRepository = authRepository,
+            onPrepareRegistration = { pendingRegistration = it },
             onAuthSuccess = {},
           )
         }
@@ -183,6 +186,35 @@ class MainActivity : ComponentActivity() {
               when (event) {
                 is UiEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
               }
+            }
+          }
+
+          // When signing up with Email/Password + Country, automatically persist the Firestore profile
+          LaunchedEffect(
+            uid,
+            uiState.isProfileLoaded,
+            uiState.needsCountryOnboarding,
+            isSavingOnboarding,
+            pendingRegistration,
+          ) {
+            val pending = pendingRegistration
+            if (
+              pending != null &&
+                uiState.isProfileLoaded &&
+                uiState.needsCountryOnboarding &&
+                !isSavingOnboarding
+            ) {
+              viewModel.completeCountryOnboarding(
+                country = pending.country,
+                firstName = pending.firstName,
+                lastName = pending.lastName,
+              )
+              if (pending.verificationEmailSent) {
+                snackbarHostState.showSnackbar(
+                  "Compte créé ! Un e-mail de vérification a été envoyé."
+                )
+              }
+              pendingRegistration = null
             }
           }
 
@@ -272,7 +304,10 @@ class MainActivity : ComponentActivity() {
                   appCheckTestStatus = appCheckTestStatus,
                   snackbarHostState = snackbarHostState,
                   viewModel = viewModel,
-                  onSignOut = { viewModel.signOut(this@MainActivity) },
+                  onSignOut = {
+                    pendingRegistration = null
+                    viewModel.signOut(this@MainActivity)
+                  },
                 )
               }
             }
@@ -471,6 +506,9 @@ private fun MainAppShell(
               onLock = viewModel::lockApp,
               onSignOut = onSignOut,
               onSyncCloudNow = viewModel::syncCloudNow,
+              onRefreshEmailVerification = viewModel::refreshEmailVerification,
+              onResendVerificationEmail = viewModel::resendVerificationEmail,
+              onSendPasswordReset = viewModel::sendCurrentUserPasswordReset,
               onSetupOrChangePin = viewModel::setupOrChangePin,
               onDisablePin = viewModel::disablePin,
               onOpenAdmin = { navigateTo(AdminRoute) },
@@ -544,6 +582,8 @@ private fun MainAppShell(
               onSetupOrChangePin = viewModel::setupOrChangePin,
               onDisablePin = viewModel::disablePin,
               onRefreshEmailVerification = viewModel::refreshEmailVerification,
+              onResendVerificationEmail = viewModel::resendVerificationEmail,
+              onSendPasswordReset = viewModel::sendCurrentUserPasswordReset,
               onTestAppCheckToken = viewModel::testAppCheckToken,
               onExportBackupJson = viewModel::exportBackupJson,
               onImportBackupJson = viewModel::importBackupJson,
