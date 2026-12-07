@@ -161,6 +161,29 @@ data class UserProfileSummary(
     get() = "$firstName $lastName".trim().ifBlank { "Utilisateur" }
 }
 
+@Serializable
+enum class UserRole(val label: String) {
+  USER("Utilisateur"),
+  ADMIN("Administrateur"),
+}
+
+data class UserProfile(
+  val uid: String,
+  val displayName: String,
+  val firstName: String,
+  val lastName: String,
+  val email: String,
+  val country: String,
+  val role: UserRole = UserRole.USER,
+  val active: Boolean = true,
+  val isEmailVerified: Boolean = false,
+  val createdAtMillis: Long = 0L,
+  val updatedAtMillis: Long = 0L,
+) {
+  val isAdmin: Boolean
+    get() = role == UserRole.ADMIN && active
+}
+
 fun UserAccount.toProfileSummary(): UserProfileSummary =
   UserProfileSummary(
     id = id,

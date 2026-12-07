@@ -26,18 +26,27 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,7 +54,7 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -65,35 +74,45 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AppSettings
 import com.example.model.MembershipPack
 import com.example.model.MessageTemplate
 import com.example.model.ThemeMode
+import com.example.model.UserProfile
+import com.example.model.UserRole
 import com.example.ui.MainUiState
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.DropdownSelectorField
-import com.example.ui.components.PasswordField
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.StatusDanger
+import com.example.ui.theme.StatusInfo
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusWarning
 import com.example.util.Formatters
+import com.example.util.getAppCheckDiagnosticInfo
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminScreen(
   uiState: MainUiState,
-  adminAuthError: String?,
-  onUnlockAdmin: (String) -> Unit,
-  onLockAdmin: () -> Unit,
-  onClearAdminAuthError: () -> Unit,
+  appCheckTestStatus: String?,
+  onSyncCloudNow: () -> Unit,
   onSaveSettings: (AppSettings) -> Unit,
   onSaveCountries: (List<String>) -> Unit,
   onSavePacks: (List<MembershipPack>) -> Unit,
   onSaveCategories: (List<String>) -> Unit,
   onSaveTemplates: (List<MessageTemplate>) -> Unit,
-  onChangePassword: (String, String, String) -> Unit,
-  onChangePin: (String, String, String) -> Unit,
+  onToggleUserActive: (UserProfile) -> Unit,
+  onToggleUserRole: (UserProfile) -> Unit,
+  onSetupOrChangePin: (String, String) -> Unit,
+  onDisablePin: () -> Unit,
+  onRefreshEmailVerification: () -> Unit,
+  onTestAppCheckToken: () -> Unit,
   onExportBackupJson: suspend () -> String,
   onImportBackupJson: (String) -> Unit,
   onExportMembersCsv: suspend () -> String,
@@ -101,12 +120,8 @@ fun AdminScreen(
   onExportCommissionsCsv: suspend () -> String,
   onResetAllData: () -> Unit,
 ) {
-  if (!uiState.isAdminUnlocked) {
-    AdminPasswordGate(
-      error = adminAuthError,
-      onUnlock = onUnlockAdmin,
-      onClearError = onClearAdminAuthError,
-    )
+  if (!uiState.isAdminUser) {
+    AdminUnauthorizedCard()
     return
   }
 
@@ -118,26 +133,61 @@ fun AdminScreen(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Text(text = "Administration", style = MaterialTheme.typography.headlineMedium)
-      OutlinedButton(
-        onClick = onLockAdmin,
-        modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_lock_button"),
-      ) {
-        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(6.dp))
-        Text("Verrouiller")
+      Column(modifier = Modifier.weight(1f)) {
+        Text(text = "Administration", style = MaterialTheme.typography.headlineMedium)
+        Text(
+          text = "Rôle vérifié côté serveur (Cloud Firestore)",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
+      StatusPill(
+        text = "Admin actif",
+        containerColor = StatusSuccess.copy(alpha = 0.16f),
+        contentColor = StatusSuccess,
+      )
     }
 
-    SecondaryTabRow(selectedTabIndex = selectedTab) {
-      Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Paramètres") })
-      Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Listes") })
-      Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Données") })
-      Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Journal") })
+    SecondaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 12.dp) {
+      Tab(
+        selected = selectedTab == 0,
+        onClick = { selectedTab = 0 },
+        text = { Text("Paramètres") },
+        modifier = Modifier.testTag("admin_tab_settings"),
+      )
+      Tab(
+        selected = selectedTab == 1,
+        onClick = { selectedTab = 1 },
+        text = { Text("Listes") },
+        modifier = Modifier.testTag("admin_tab_lists"),
+      )
+      Tab(
+        selected = selectedTab == 2,
+        onClick = { selectedTab = 2 },
+        text = { Text("Utilisateurs (${uiState.adminUsers.size})") },
+        modifier = Modifier.testTag("admin_tab_users"),
+      )
+      Tab(
+        selected = selectedTab == 3,
+        onClick = { selectedTab = 3 },
+        text = { Text("Données") },
+        modifier = Modifier.testTag("admin_tab_data"),
+      )
+      Tab(
+        selected = selectedTab == 4,
+        onClick = { selectedTab = 4 },
+        text = { Text("Sécurité") },
+        modifier = Modifier.testTag("admin_tab_security"),
+      )
     }
 
     when (selectedTab) {
-      0 -> AdminSettingsTab(settings = uiState.settings, onSaveSettings = onSaveSettings)
+      0 ->
+        AdminSettingsTab(
+          uiState = uiState,
+          onSyncCloudNow = onSyncCloudNow,
+          onSaveSettings = onSaveSettings,
+        )
       1 ->
         AdminListsTab(
           uiState = uiState,
@@ -147,6 +197,12 @@ fun AdminScreen(
           onSaveTemplates = onSaveTemplates,
         )
       2 ->
+        AdminUsersTab(
+          uiState = uiState,
+          onToggleUserActive = onToggleUserActive,
+          onToggleUserRole = onToggleUserRole,
+        )
+      3 ->
         AdminDataTab(
           onExportBackupJson = onExportBackupJson,
           onImportBackupJson = onImportBackupJson,
@@ -156,23 +212,20 @@ fun AdminScreen(
           onResetAllData = onResetAllData,
         )
       else ->
-        AdminJournalAndSecurityTab(
+        AdminSecurityAndJournalTab(
           uiState = uiState,
-          onChangePassword = onChangePassword,
-          onChangePin = onChangePin,
+          appCheckTestStatus = appCheckTestStatus,
+          onSetupOrChangePin = onSetupOrChangePin,
+          onDisablePin = onDisablePin,
+          onRefreshEmailVerification = onRefreshEmailVerification,
+          onTestAppCheckToken = onTestAppCheckToken,
         )
     }
   }
 }
 
 @Composable
-private fun AdminPasswordGate(
-  error: String?,
-  onUnlock: (String) -> Unit,
-  onClearError: () -> Unit,
-) {
-  var password by rememberSaveable { mutableStateOf("") }
-
+private fun AdminUnauthorizedCard() {
   Box(
     modifier = Modifier.fillMaxSize().padding(24.dp),
     contentAlignment = Alignment.Center,
@@ -185,52 +238,31 @@ private fun AdminPasswordGate(
       Column(
         modifier = Modifier.fillMaxWidth().padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Surface(
           shape = RoundedCornerShape(16.dp),
-          color = MaterialTheme.colorScheme.primaryContainer,
+          color = MaterialTheme.colorScheme.errorContainer,
         ) {
           Icon(
             imageVector = Icons.Filled.AdminPanelSettings,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            tint = MaterialTheme.colorScheme.onErrorContainer,
             modifier = Modifier.padding(12.dp).size(32.dp),
           )
         }
         Text(
-          text = "Espace administratif protégé",
+          text = "Accès réservé aux administrateurs",
           style = MaterialTheme.typography.titleLarge,
+          textAlign = TextAlign.Center,
         )
         Text(
-          text = "Saisissez votre mot de passe propriétaire pour accéder aux réglages et exports.",
+          text =
+            "Votre compte ne dispose pas du rôle « Administrateur » dans Cloud Firestore (/users/{uid}). Les autorisations sont vérifiées côté serveur.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
         )
-        PasswordField(
-          value = password,
-          onValueChange = {
-            password = it
-            if (error != null) onClearError()
-          },
-          label = "Mot de passe propriétaire",
-          fieldTestTag = "admin_gate_password_input",
-          toggleTestTag = "admin_gate_password_toggle",
-          isError = error != null,
-          errorText = error,
-          imeAction = ImeAction.Done,
-          onDone = { onUnlock(password) },
-        )
-        Button(
-          onClick = { onUnlock(password) },
-          modifier =
-            Modifier.fillMaxWidth()
-              .height(48.dp)
-              .minimumInteractiveComponentSize()
-              .testTag("admin_gate_unlock_button"),
-        ) {
-          Text("Accéder à l'administration")
-        }
       }
     }
   }
@@ -238,9 +270,11 @@ private fun AdminPasswordGate(
 
 @Composable
 private fun AdminSettingsTab(
-  settings: AppSettings,
+  uiState: MainUiState,
+  onSyncCloudNow: () -> Unit,
   onSaveSettings: (AppSettings) -> Unit,
 ) {
+  val settings = uiState.settings
   var displayName by remember { mutableStateOf(settings.displayName) }
   var currencySymbol by remember { mutableStateOf(settings.currencySymbol) }
   var themeMode by remember { mutableStateOf(settings.themeMode) }
@@ -268,6 +302,59 @@ private fun AdminSettingsTab(
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    item {
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(14.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.CloudDone,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Column {
+              Text(
+                text = "Cloud Firestore",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Text(
+                text = uiState.cloudSyncStatus ?: "Connecté au cloud Firebase",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          OutlinedButton(
+            onClick = onSyncCloudNow,
+            enabled = !uiState.isSyncingCloud,
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_sync_cloud_btn"),
+          ) {
+            if (uiState.isSyncingCloud) {
+              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+              Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Synchroniser")
+          }
+        }
+      }
+    }
+
     item {
       OutlinedTextField(
         value = displayName,
@@ -383,6 +470,311 @@ private fun AdminSettingsTab(
         Text("Enregistrer les paramètres")
       }
     }
+  }
+}
+
+@Composable
+private fun AdminUsersTab(
+  uiState: MainUiState,
+  onToggleUserActive: (UserProfile) -> Unit,
+  onToggleUserRole: (UserProfile) -> Unit,
+) {
+  var searchQuery by rememberSaveable { mutableStateOf("") }
+  var pendingActiveToggleTarget by remember { mutableStateOf<UserProfile?>(null) }
+  var pendingRoleToggleTarget by remember { mutableStateOf<UserProfile?>(null) }
+
+  val filteredUsers =
+    remember(uiState.adminUsers, searchQuery) {
+      val q = searchQuery.trim().lowercase()
+      if (q.isEmpty()) uiState.adminUsers
+      else
+        uiState.adminUsers.filter { user ->
+          user.displayName.lowercase().contains(q) ||
+            user.email.lowercase().contains(q) ||
+            user.country.lowercase().contains(q)
+        }
+    }
+
+  val activeCount = uiState.adminUsers.count { it.active }
+  val adminCount = uiState.adminUsers.count { it.role == UserRole.ADMIN }
+
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    item {
+      OutlinedTextField(
+        value = searchQuery,
+        onValueChange = { searchQuery = it },
+        label = { Text("Rechercher un utilisateur (nom, e-mail, pays)") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag("admin_users_search_input"),
+      )
+    }
+
+    item {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        StatusPill(
+          text = "${uiState.adminUsers.size} compte(s)",
+          containerColor = MaterialTheme.colorScheme.primaryContainer,
+          contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        StatusPill(
+          text = "$activeCount actif(s)",
+          containerColor = StatusSuccess.copy(alpha = 0.15f),
+          contentColor = StatusSuccess,
+        )
+        StatusPill(
+          text = "$adminCount admin(s)",
+          containerColor = StatusInfo.copy(alpha = 0.15f),
+          contentColor = StatusInfo,
+        )
+      }
+    }
+
+    uiState.adminUsersError?.let { err ->
+      item {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.errorContainer,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text = err,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.padding(12.dp),
+          )
+        }
+      }
+    }
+
+    if (filteredUsers.isEmpty()) {
+      item {
+        Card(
+          modifier = Modifier.fillMaxWidth(),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+          Text(
+            text = "Aucun compte utilisateur trouvé dans Cloud Firestore.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(16.dp),
+          )
+        }
+      }
+    } else {
+      items(filteredUsers, key = { it.uid }) { user ->
+        val isCurrentSelf = user.uid == uiState.currentUid
+        Card(
+          modifier = Modifier.fillMaxWidth().testTag("admin_user_card_${user.uid}"),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text =
+                    if (isCurrentSelf) "${user.displayName} (Vous)"
+                    else user.displayName.ifBlank { "Utilisateur" },
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = user.email.ifBlank { user.uid },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                if (user.country.isNotBlank()) {
+                  Text(
+                    text = "Pays : ${user.country}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+              }
+              Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                StatusPill(
+                  text = user.role.label,
+                  containerColor =
+                    if (user.role == UserRole.ADMIN) StatusInfo.copy(alpha = 0.16f)
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                  contentColor =
+                    if (user.role == UserRole.ADMIN) StatusInfo
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                StatusPill(
+                  text = if (user.active) "Actif" else "Désactivé",
+                  containerColor =
+                    if (user.active) StatusSuccess.copy(alpha = 0.16f)
+                    else StatusDanger.copy(alpha = 0.16f),
+                  contentColor = if (user.active) StatusSuccess else StatusDanger,
+                )
+              }
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              StatusPill(
+                text = if (user.isEmailVerified) "E-mail vérifié" else "E-mail non vérifié",
+                containerColor =
+                  if (user.isEmailVerified) StatusSuccess.copy(alpha = 0.12f)
+                  else StatusWarning.copy(alpha = 0.16f),
+                contentColor = if (user.isEmailVerified) StatusSuccess else StatusWarning,
+              )
+              Text(
+                text = "UID : ${user.uid.take(8)}…",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              OutlinedButton(
+                onClick = { pendingActiveToggleTarget = user },
+                enabled = !isCurrentSelf,
+                colors =
+                  if (user.active) {
+                    ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                  } else {
+                    ButtonDefaults.outlinedButtonColors(contentColor = StatusSuccess)
+                  },
+                modifier =
+                  Modifier.weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("admin_user_toggle_active_${user.uid}"),
+              ) {
+                Icon(
+                  imageVector = if (user.active) Icons.Filled.Block else Icons.Filled.CheckCircle,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(if (user.active) "Désactiver" else "Activer", maxLines = 1)
+              }
+              OutlinedButton(
+                onClick = { pendingRoleToggleTarget = user },
+                enabled = !(isCurrentSelf && user.role == UserRole.ADMIN),
+                modifier =
+                  Modifier.weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("admin_user_toggle_role_${user.uid}"),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.AdminPanelSettings,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                  if (user.role == UserRole.ADMIN) "Retirer Admin" else "Passer Admin",
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  pendingActiveToggleTarget?.let { target ->
+    AlertDialog(
+      onDismissRequest = { pendingActiveToggleTarget = null },
+      title = {
+        Text(
+          if (target.active) "Désactiver ce compte ?" else "Réactiver ce compte ?"
+        )
+      },
+      text = {
+        Text(
+          if (target.active) {
+            "Le compte de ${target.displayName} (${target.email}) ne pourra plus accéder à ses données ni écrire dans Cloud Firestore tant qu'il reste désactivé."
+          } else {
+            "Réactiver le compte de ${target.displayName} (${target.email}) ?"
+          }
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onToggleUserActive(target)
+            pendingActiveToggleTarget = null
+          },
+          colors =
+            if (target.active) {
+              ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+            } else {
+              ButtonDefaults.buttonColors()
+            },
+        ) {
+          Text(if (target.active) "Désactiver" else "Activer")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingActiveToggleTarget = null }) { Text("Annuler") }
+      },
+    )
+  }
+
+  pendingRoleToggleTarget?.let { target ->
+    val willPromote = target.role != UserRole.ADMIN
+    AlertDialog(
+      onDismissRequest = { pendingRoleToggleTarget = null },
+      title = {
+        Text(
+          if (willPromote) "Promouvoir administrateur ?" else "Retirer le rôle administrateur ?"
+        )
+      },
+      text = {
+        Text(
+          if (willPromote) {
+            "${target.displayName} (${target.email}) pourra gérer les utilisateurs et paramètres administrateur côté serveur."
+          } else {
+            "${target.displayName} (${target.email}) redeviendra utilisateur standard."
+          }
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onToggleUserRole(target)
+            pendingRoleToggleTarget = null
+          }
+        ) {
+          Text("Confirmer")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingRoleToggleTarget = null }) { Text("Annuler") }
+      },
+    )
   }
 }
 
@@ -866,7 +1258,7 @@ private fun AdminDataTab(
       title = { Text("Restaurer cette sauvegarde ?") },
       text = {
         Text(
-          "L'importation remplacera vos données actuelles par le contenu du fichier JSON sélectionné."
+          "L'importation remplacera vos données actuelles par le contenu du fichier JSON sélectionné et les synchronisera avec Cloud Firestore."
         )
       },
       confirmButton = {
@@ -897,16 +1289,17 @@ private fun AdminDataTab(
 }
 
 @Composable
-private fun AdminJournalAndSecurityTab(
+private fun AdminSecurityAndJournalTab(
   uiState: MainUiState,
-  onChangePassword: (String, String, String) -> Unit,
-  onChangePin: (String, String, String) -> Unit,
+  appCheckTestStatus: String?,
+  onSetupOrChangePin: (String, String) -> Unit,
+  onDisablePin: () -> Unit,
+  onRefreshEmailVerification: () -> Unit,
+  onTestAppCheckToken: () -> Unit,
 ) {
-  var currentPass by remember { mutableStateOf("") }
-  var newPass by remember { mutableStateOf("") }
-  var confirmPass by remember { mutableStateOf("") }
+  val context = LocalContext.current
+  val appCheckInfo = remember(context) { getAppCheckDiagnosticInfo(context) }
 
-  var pinCurrentPass by remember { mutableStateOf("") }
   var newPin by remember { mutableStateOf("") }
   var confirmNewPin by remember { mutableStateOf("") }
 
@@ -915,6 +1308,116 @@ private fun AdminJournalAndSecurityTab(
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    // App Check Diagnostics Card
+    item {
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(14.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.VerifiedUser,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+              )
+              Text("Firebase App Check", style = MaterialTheme.typography.titleMedium)
+            }
+            StatusPill(
+              text = if (appCheckInfo.isInitialized) "Initialisé" else "Non initialisé",
+              containerColor =
+                if (appCheckInfo.isInitialized) StatusSuccess.copy(alpha = 0.16f)
+                else StatusDanger.copy(alpha = 0.16f),
+              contentColor = if (appCheckInfo.isInitialized) StatusSuccess else StatusDanger,
+            )
+          }
+
+          Text(
+            text = "Projet : ${appCheckInfo.projectId}\nPackage : ${appCheckInfo.packageName}\nFournisseur : ${appCheckInfo.providerName}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = appCheckInfo.consoleInstructions,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(10.dp),
+            )
+          }
+
+          appCheckTestStatus?.let { status ->
+            Text(
+              text = status,
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.Medium,
+              color =
+                if (status.startsWith("Jeton App Check valide")) StatusSuccess
+                else MaterialTheme.colorScheme.error,
+            )
+          }
+
+          Button(
+            onClick = onTestAppCheckToken,
+            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("test_app_check_btn"),
+          ) {
+            Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Tester le jeton App Check")
+          }
+        }
+      }
+    }
+
+    // Firebase Account Status Card
+    item {
+      val profile = uiState.userProfile
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(14.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text("Session Firebase & vérification", style = MaterialTheme.typography.titleMedium)
+          Text(
+            text =
+              "Compte : ${profile?.email.orEmpty()} (${profile?.country.orEmpty()})\nUID : ${uiState.currentUid}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedButton(
+            onClick = onRefreshEmailVerification,
+            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
+          ) {
+            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Actualiser le statut de vérification e-mail")
+          }
+        }
+      }
+    }
+
+    // PIN Lock Setup Card (per-UID)
     item {
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -925,15 +1428,27 @@ private fun AdminJournalAndSecurityTab(
           modifier = Modifier.fillMaxWidth().padding(14.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Text("Changer le code PIN (5 chiffres)", style = MaterialTheme.typography.titleMedium)
-          PasswordField(
-            value = pinCurrentPass,
-            onValueChange = { pinCurrentPass = it },
-            label = "Mot de passe du compte",
-            fieldTestTag = "change_pin_current_pass",
-            toggleTestTag = "change_pin_current_pass_toggle",
-            imeAction = ImeAction.Next,
-          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+              Text("Verrouillage PIN (5 chiffres)", style = MaterialTheme.typography.titleMedium)
+            }
+            StatusPill(
+              text = if (uiState.hasPin) "PIN actif" else "Non configuré",
+              containerColor =
+                if (uiState.hasPin) StatusSuccess.copy(alpha = 0.16f)
+                else MaterialTheme.colorScheme.surfaceVariant,
+              contentColor =
+                if (uiState.hasPin) StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -955,75 +1470,28 @@ private fun AdminJournalAndSecurityTab(
               modifier = Modifier.weight(1f).testTag("change_pin_confirm"),
             )
           }
-          Button(
-            onClick = {
-              onChangePin(pinCurrentPass, newPin, confirmNewPin)
-              pinCurrentPass = ""
-              newPin = ""
-              confirmNewPin = ""
-            },
-            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Text("Mettre à jour le code PIN")
-          }
-        }
-      }
-    }
-
-    item {
-      Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-      ) {
-        Column(
-          modifier = Modifier.fillMaxWidth().padding(14.dp),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Text("Changer le mot de passe du compte", style = MaterialTheme.typography.titleMedium)
-          PasswordField(
-            value = currentPass,
-            onValueChange = { currentPass = it },
-            label = "Mot de passe actuel",
-            fieldTestTag = "change_pass_current",
-            toggleTestTag = "change_pass_current_toggle",
-            imeAction = ImeAction.Next,
-          )
-          PasswordField(
-            value = newPass,
-            onValueChange = { newPass = it },
-            label = "Nouveau mot de passe",
-            fieldTestTag = "change_pass_new",
-            toggleTestTag = "change_pass_new_toggle",
-            imeAction = ImeAction.Next,
-          )
-          PasswordField(
-            value = confirmPass,
-            onValueChange = { confirmPass = it },
-            label = "Confirmer le nouveau mot de passe",
-            fieldTestTag = "change_pass_confirm",
-            toggleTestTag = "change_pass_confirm_toggle",
-            imeAction = ImeAction.Done,
-            onDone = {
-              onChangePassword(currentPass, newPass, confirmPass)
-              currentPass = ""
-              newPass = ""
-              confirmPass = ""
-            },
-          )
-          Button(
-            onClick = {
-              onChangePassword(currentPass, newPass, confirmPass)
-              currentPass = ""
-              newPass = ""
-              confirmPass = ""
-            },
-            modifier =
-              Modifier.fillMaxWidth()
-                .minimumInteractiveComponentSize()
-                .testTag("change_pass_submit_button"),
-          ) {
-            Text("Mettre à jour le mot de passe")
+            Button(
+              onClick = {
+                onSetupOrChangePin(newPin, confirmNewPin)
+                newPin = ""
+                confirmNewPin = ""
+              },
+              modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("save_pin_btn"),
+            ) {
+              Text("Enregistrer le PIN")
+            }
+            if (uiState.hasPin) {
+              OutlinedButton(
+                onClick = onDisablePin,
+                modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("disable_pin_btn"),
+              ) {
+                Text("Désactiver PIN")
+              }
+            }
           }
         }
       }

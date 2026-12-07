@@ -208,9 +208,9 @@ class FirebaseAiRepository(private val context: Context) : AiRepository {
   private fun ensureFirebaseReady(): Boolean {
     if (FirebaseApp.getApps(context).isEmpty()) {
       FirebaseApp.initializeApp(context)
-      if (FirebaseApp.getApps(context).isNotEmpty()) {
-        configureAppCheck(context, null)
-      }
+    }
+    if (FirebaseApp.getApps(context).isNotEmpty()) {
+      configureAppCheck(context, null)
     }
     return FirebaseApp.getApps(context).isNotEmpty()
   }
@@ -307,10 +307,12 @@ class FirebaseAiRepository(private val context: Context) : AiRepository {
         Log.e(TAG, "Firebase AI generation failed", e)
         val rawMsg = e.localizedMessage.orEmpty()
         val displayMsg =
-          if (rawMsg.contains("Default FirebaseApp is not initialized", ignoreCase = true)) {
-            "Configuration Firebase absente dans cet APK. Vérifiez que app/google-services.json est bien inclus dans la build."
-          } else {
-            rawMsg.ifBlank { "Erreur lors de la génération avec Gemini AI." }
+          when {
+            rawMsg.contains("Default FirebaseApp is not initialized", ignoreCase = true) ->
+              "Configuration Firebase absente dans cet APK. Vérifiez que app/google-services.json est bien inclus dans la build."
+            rawMsg.contains("App Check", ignoreCase = true) || rawMsg.contains("403") ->
+              "Jeton Firebase App Check refusé. En mode Debug, copiez le Debug Token affiché dans Logcat (filtre DebugAppCheckProvider) et enregistrez-le dans Firebase Console > App Check pour ${context.packageName}. En production, distribuez via Google Play (Play Integrity)."
+            else -> rawMsg.ifBlank { "Erreur lors de la génération avec Gemini AI." }
           }
         emit(AiAssistantUiState.Error(displayMsg))
       }

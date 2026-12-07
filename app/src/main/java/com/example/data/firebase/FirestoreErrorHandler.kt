@@ -1,0 +1,118 @@
+package com.example.data.firebase
+
+import android.util.Log
+import com.google.firebase.FirebaseException
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class OperationType(val value: String) {
+  CREATE("create"),
+  UPDATE("update"),
+  DELETE("delete"),
+  LIST("list"),
+  GET("get"),
+  WRITE("write"),
+}
+
+fun handleFirestoreError(
+  exception: Throwable,
+  operationType: OperationType,
+  path: String?,
+): String {
+  val causes = generateSequence(exception) { it.cause }
+  val rootError =
+    causes.firstOrNull { it is FirebaseFirestoreException }
+      ?: causes.firstOrNull { it !is CancellationException }
+      ?: exception
+
+  val auth = runCatching { FirebaseAuth.getInstance() }.getOrNull()
+  val currentUser = auth?.currentUser
+
+  val providerInfoList =
+    currentUser?.providerData?.map { provider ->
+      JSONObject().apply {
+        put("providerId", provider.providerId)
+        put("email", provider.email)
+      }
+    } ?: emptyList()
+
+  val authInfoJson =
+    JSONObject().apply {
+      put("userId", currentUser?.uid)
+      put("email", currentUser?.email)
+      put("emailVerified", currentUser?.isEmailVerified)
+      put("tenantId", currentUser?.tenantId)
+      put("providerInfo", JSONArray(providerInfoList))
+    }
+
+  val errorInfoJson =
+    JSONObject().apply {
+      put("error", rootError.message ?: rootError.toString())
+      put("operationType", operationType.value)
+      put("path", path)
+      put("authInfo", authInfoJson)
+    }
+
+  val jsonString = errorInfoJson.toString()
+  Log.e("FirestoreError", "Firestore Error: $jsonString")
+  return jsonString
+}
+
+fun toFrenchFirebaseMessage(exception: Throwable): String {
+  val causes = generateSequence(exception) { it.cause }.toList()
+  val firestoreEx = causes.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+  if (firestoreEx != null) {
+    return when (firestoreEx.code) {
+      FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+        "Accès refusé par les règles de sécurité Firestore. Vérifiez que votre compte est actif et autorisé."
+      FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+        "Session expirée. Veuillez vous reconnecter."
+      FirebaseFirestoreException.Code.UNAVAILABLE ->
+        "Service Cloud Firestore temporairement indisponible. Vérifiez votre connexion Internet."
+      FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+        "Délai de connexion dépassé. Réessayez dans un instant."
+      FirebaseFirestoreException.Code.NOT_FOUND ->
+        "Document ou base Firestore introuvable."
+      else ->
+        firestoreEx.localizedMessage
+          ?: "Erreur de synchronisation Cloud Firestore (${firestoreEx.code.name})."
+    }
+  }
+
+  val authEx = causes.filterIsInstance<FirebaseAuthException>().firstOrNull()
+  if (authEx != null) {
+    return when (authEx.errorCode) {
+      "ERROR_NETWORK_REQUEST_FAILED" ->
+        "Erreur réseau. Vérifiez votre connexion Internet puis réessayez."
+      "ERROR_USER_DISABLED" ->
+        "Ce compte Firebase a été désactivé par un administrateur."
+      "ERROR_USER_TOKEN_EXPIRED",
+      "ERROR_INVALID_USER_TOKEN" ->
+        "Votre session a expiré. Veuillez vous reconnecter."
+      "ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL" ->
+        "Un compte existe déjà avec cette adresse e-mail via une autre méthode de connexion."
+      "ERROR_TOO_MANY_REQUESTS" ->
+        "Trop de tentatives. Veuillez patienter quelques instants."
+      else -> authEx.localizedMessage ?: "Erreur d'authentification Firebase (${authEx.errorCode})."
+    }
+  }
+
+  if (causes.any { it is FirebaseNetworkException }) {
+    return "Aucune connexion Internet détectée. Vérifiez votre réseau."
+  }
+
+  val raw = causes.firstNotNullOfOrNull { it.message?.takeIf(String::isNotBlank) }.orEmpty()
+  if (raw.contains("App Check", ignoreCase = true)) {
+    return "Jeton Firebase App Check invalide. En mode Debug, enregistrez le Debug Token Logcat dans Firebase Console > App Check."
+  }
+  val firebaseEx = causes.filterIsInstance<FirebaseException>().firstOrNull()
+  if (firebaseEx != null && !firebaseEx.localizedMessage.isNullOrBlank()) {
+    return firebaseEx.localizedMessage!!
+  }
+  return raw.ifBlank { "Une erreur technique est survenue. Veuillez réessayer." }
+}

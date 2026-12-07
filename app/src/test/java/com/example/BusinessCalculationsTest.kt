@@ -1,21 +1,24 @@
 package com.example
 
+import com.example.data.firebase.FirestoreMappers
+import com.example.data.firebase.UserProfileDoc
+import com.example.data.firebase.toFrenchFirebaseMessage
 import com.example.model.AppSettings
+import com.example.model.FollowUp
+import com.example.model.InterestType
 import com.example.model.Member
 import com.example.model.MemberStatus
+import com.example.model.ReminderReason
 import com.example.model.Sale
 import com.example.model.SaleStatus
-import com.example.model.UserAccount
+import com.example.model.UserProfile
+import com.example.model.UserRole
 import com.example.model.Withdrawal
 import com.example.util.BusinessCalculations
 import com.example.util.Formatters
 import com.example.util.PasswordHasher
-import com.example.util.PinMatchResult
-import com.example.util.UserAccountMatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -95,19 +98,81 @@ class BusinessCalculationsTest {
   }
 
   @Test
-  fun `password hashing verifies valid and rejects invalid`() {
+  fun `pin hashing verifies valid and rejects invalid`() {
     val salt = PasswordHasher.generateSalt()
-    val hash = PasswordHasher.hashPassword("secret123", salt)
-    assertTrue(PasswordHasher.verifyPassword("secret123", salt, hash))
-    assertFalse(PasswordHasher.verifyPassword("wrong", salt, hash))
+    val hash = PasswordHasher.hashPassword("48291", salt)
+    assertTrue(PasswordHasher.verifyPassword("48291", salt, hash))
+    assertFalse(PasswordHasher.verifyPassword("00000", salt, hash))
   }
 
   @Test
-  fun `admin access code only accepts 61704492`() {
-    assertTrue(PasswordHasher.verifyAdminAccessCode("61704492"))
-    assertFalse(PasswordHasher.verifyAdminAccessCode("12345678"))
-    assertFalse(PasswordHasher.verifyAdminAccessCode("00000"))
-    assertFalse(PasswordHasher.verifyAdminAccessCode(""))
+  fun `user profile admin privilege requires both ADMIN role and active status`() {
+    val activeAdmin =
+      UserProfile(
+        uid = "u_admin",
+        displayName = "Admin",
+        firstName = "Admin",
+        lastName = "Pro",
+        email = "admin@example.com",
+        country = "Côte d'Ivoire",
+        role = UserRole.ADMIN,
+        active = true,
+      )
+    val disabledAdmin = activeAdmin.copy(active = false)
+    val standardUser = activeAdmin.copy(role = UserRole.USER)
+
+    assertTrue(activeAdmin.isAdmin)
+    assertFalse(disabledAdmin.isAdmin)
+    assertFalse(standardUser.isAdmin)
+  }
+
+  @Test
+  fun `firestore mappers enforce security schema fields and exclude null or id keys`() {
+    val profilePayload =
+      UserProfileDoc.toCreateMap(
+        uid = "uid_123",
+        displayName = "Awa Diallo",
+        firstName = "Awa",
+        lastName = "Diallo",
+        email = "awa@example.com",
+        country = "Sénégal",
+      )
+    assertEquals("user", profilePayload["role"])
+    assertEquals(true, profilePayload["active"])
+    assertFalse(profilePayload.containsKey("id"))
+
+    val followUpMap =
+      FirestoreMappers.followUpToMap(
+        userId = "uid_123",
+        followUp =
+          FollowUp(
+            id = 7L,
+            memberId = null,
+            clientName = "Mariam",
+            whatsappPhone = "22507000000",
+            dueDate = 1_750_000_000_000L,
+            reason = ReminderReason.SUIVI,
+            message = "Bonjour Mariam",
+            isDone = true,
+            completedAt = null,
+          ),
+        isCreate = true,
+      )
+    assertEquals(true, followUpMap["done"])
+    assertFalse(followUpMap.containsKey("isDone"))
+    assertFalse(followUpMap.containsKey("memberId"))
+    assertFalse(followUpMap.containsKey("completedAt"))
+    assertFalse(followUpMap.containsKey("id"))
+    assertTrue(followUpMap.containsKey("createdAt"))
+    assertTrue(followUpMap.containsKey("updatedAt"))
+  }
+
+  @Test
+  fun `french error mapper explains app check failures clearly`() {
+    val message =
+      toFrenchFirebaseMessage(IllegalStateException("Firebase App Check token is invalid."))
+    assertTrue(message.contains("App Check"))
+    assertTrue(message.contains("Debug"))
   }
 
   @Test
@@ -146,7 +211,7 @@ class BusinessCalculationsTest {
           packLevel = "Étudiant",
           registrationDate = tenDaysAgo,
           lastActivityAt = tenDaysAgo,
-          interestType = com.example.model.InterestType.PRODUITS,
+          interestType = InterestType.PRODUITS,
         ),
         Member(
           id = 2L,
@@ -157,7 +222,7 @@ class BusinessCalculationsTest {
           packLevel = "Étudiant",
           registrationDate = twoDaysAgo,
           lastActivityAt = twoDaysAgo,
-          interestType = com.example.model.InterestType.OPPORTUNITE,
+          interestType = InterestType.OPPORTUNITE,
         ),
       )
 
@@ -179,7 +244,7 @@ class BusinessCalculationsTest {
           status = MemberStatus.NOUVEAU,
           packLevel = "Étudiant",
           registrationDate = now,
-          interestType = com.example.model.InterestType.PRODUITS,
+          interestType = InterestType.PRODUITS,
         ),
         Member(
           id = 2L,
@@ -189,7 +254,7 @@ class BusinessCalculationsTest {
           status = MemberStatus.CLIENT,
           packLevel = "Silver",
           registrationDate = now,
-          interestType = com.example.model.InterestType.OPPORTUNITE,
+          interestType = InterestType.OPPORTUNITE,
         ),
       )
     val clients =
@@ -200,7 +265,7 @@ class BusinessCalculationsTest {
           name = "Issa",
           whatsappPhone = "22507000002",
           country = "Sénégal",
-          interestType = com.example.model.InterestType.OPPORTUNITE,
+          interestType = InterestType.OPPORTUNITE,
           createdAt = now,
           totalOrders = 1,
           totalSpent = 24_000L,
@@ -264,7 +329,7 @@ class BusinessCalculationsTest {
         request =
           com.example.data.ai.AiRequest(
             taskType = com.example.model.AiTaskType.WHATSAPP_MESSAGE,
-            interestType = com.example.model.InterestType.OPPORTUNITE,
+            interestType = InterestType.OPPORTUNITE,
           ),
         state = state,
       )
@@ -352,7 +417,7 @@ class BusinessCalculationsTest {
           status = MemberStatus.A_RELANCER,
           packLevel = "Gold",
           registrationDate = 1_750_000_000_000L,
-          interestType = com.example.model.InterestType.OPPORTUNITE,
+          interestType = InterestType.OPPORTUNITE,
           notes = "Demande rappel lundi",
         )
       )
@@ -364,67 +429,6 @@ class BusinessCalculationsTest {
     assertEquals("Fatou Ndiaye", restored.name)
     assertEquals("Sénégal", restored.country)
     assertEquals(MemberStatus.A_RELANCER, restored.status)
-    assertEquals(com.example.model.InterestType.OPPORTUNITE, restored.interestType)
-  }
-
-  @Test
-  fun `user recognition matches multiple accounts by password or 5-digit PIN`() {
-    val s1 = PasswordHasher.generateSalt()
-    val p1 = PasswordHasher.generateSalt()
-    val user1 =
-      UserAccount(
-        id = "u1",
-        firstName = "Jean",
-        lastName = "Kouamé",
-        country = "Côte d'Ivoire",
-        passwordHash = PasswordHasher.hashPassword("passJean", s1),
-        passwordSalt = s1,
-        pinHash = PasswordHasher.hashPassword("11111", p1),
-        pinSalt = p1,
-      )
-
-    val s2 = PasswordHasher.generateSalt()
-    val p2 = PasswordHasher.generateSalt()
-    val user2 =
-      UserAccount(
-        id = "u2",
-        firstName = "Awa",
-        lastName = "Diallo",
-        country = "Sénégal",
-        passwordHash = PasswordHasher.hashPassword("passAwa", s2),
-        passwordSalt = s2,
-        pinHash = PasswordHasher.hashPassword("22222", p2),
-        pinSalt = p2,
-      )
-
-    val users = listOf(user1, user2)
-
-    assertEquals("u2", UserAccountMatcher.recognizeByPassword(users, "passAwa")?.id)
-    assertEquals("u1", UserAccountMatcher.recognizeByPassword(users, "passJean")?.id)
-    assertNull(UserAccountMatcher.recognizeByPassword(users, "wrongPass"))
-
-    val pinMatch2 = UserAccountMatcher.recognizeByPin(users, "22222")
-    assertTrue(pinMatch2 is PinMatchResult.Matched && pinMatch2.user.id == "u2")
-
-    // When session is connected as u1, restrictToPreferred = true rejects u2's PIN
-    val restricted =
-      UserAccountMatcher.recognizeByPin(
-        users = users,
-        pin = "22222",
-        preferredUserId = "u1",
-        restrictToPreferred = true,
-      )
-    assertEquals(PinMatchResult.NotFound, restricted)
-
-    val restrictedOk =
-      UserAccountMatcher.recognizeByPin(
-        users = users,
-        pin = "11111",
-        preferredUserId = "u1",
-        restrictToPreferred = true,
-      )
-    assertTrue(restrictedOk is PinMatchResult.Matched && restrictedOk.user.id == "u1")
-
-    assertNotNull(UserAccountMatcher.findForIdentityReset(users, "diallo", "awa", "Sénégal"))
+    assertEquals(InterestType.OPPORTUNITE, restored.interestType)
   }
 }

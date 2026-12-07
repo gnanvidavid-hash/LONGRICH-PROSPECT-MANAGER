@@ -1,0 +1,462 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid is string && request.auth.uid.size() > 0;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function callerUserPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function isActiveUser() {
+      return isSignedIn() &&
+        exists(callerUserPath()) &&
+        get(callerUserPath()).data.active == true;
+    }
+
+    function isAdmin() {
+      return isActiveUser() &&
+        get(callerUserPath()).data.role == 'admin';
+    }
+
+    function hasValidTimestampsOnCreate(data) {
+      return data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    function hasValidTimestampsOnUpdate(data) {
+      return data.createdAt == existing().createdAt &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // --- ENTITY VALIDATION HELPERS ---
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.firstName is string && data.firstName.size() <= 60 &&
+        data.lastName is string && data.lastName.size() <= 60 &&
+        data.email is string && data.email.size() <= 150 &&
+        data.country is string && data.country.size() <= 80 &&
+        data.role in ['user', 'admin'] &&
+        data.active is bool;
+    }
+
+    function isValidWorkspaceConfig(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.userCountry is string && data.userCountry.size() <= 80 &&
+        data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 10 &&
+        data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 100 &&
+        data.cashbackRate is number && data.cashbackRate >= 0 && data.cashbackRate <= 100 &&
+        data.priceCoefficient is number && data.priceCoefficient >= 0.1 && data.priceCoefficient <= 20 &&
+        data.withdrawalThreshold is int && data.withdrawalThreshold >= 0 &&
+        data.monthlySalesGoal is int && data.monthlySalesGoal >= 0 &&
+        data.monthlyRecruitsGoal is int && data.monthlyRecruitsGoal >= 0 &&
+        data.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
+        data.countries is list && data.countries.size() <= 100 &&
+        (data.countries.size() == 0 || data.countries[0] is string) &&
+        data.categories is list && data.categories.size() <= 60 &&
+        (data.categories.size() == 0 || data.categories[0] is string);
+    }
+
+    function isValidPack(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.amount is int && data.amount >= 0;
+    }
+
+    function isValidTemplate(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.reason in ['RELANCE_PAIEMENT', 'NOUVELLE_COMMANDE', 'SUIVI', 'ANNIVERSAIRE'] &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 1000;
+    }
+
+    function isValidMember(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.localId is int && data.localId > 0 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.whatsappPhone is string && data.whatsappPhone.size() <= 40 &&
+        data.country is string && data.country.size() <= 80 &&
+        data.status in ['NOUVEAU', 'CONTACTE', 'INTERESSE', 'EN_DISCUSSION', 'CLIENT', 'PARTENAIRE', 'NON_INTERESSE', 'A_RELANCER'] &&
+        data.packLevel is string && data.packLevel.size() <= 80 &&
+        data.registrationDate is int && data.registrationDate >= 0 &&
+        (!('sponsorId' in data) || (data.sponsorId is int && data.sponsorId >= 0)) &&
+        data.notes is string && data.notes.size() <= 2000 &&
+        data.interestType in ['PRODUITS', 'OPPORTUNITE', 'LES_DEUX'] &&
+        data.lastActivityAt is int && data.lastActivityAt >= 0;
+    }
+
+    function isValidClient(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.localId is int && data.localId > 0 &&
+        (!('memberId' in data) || (data.memberId is int && data.memberId >= 0)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.whatsappPhone is string && data.whatsappPhone.size() <= 40 &&
+        data.country is string && data.country.size() <= 80 &&
+        data.interestType in ['PRODUITS', 'OPPORTUNITE', 'LES_DEUX'] &&
+        data.clientCreatedAt is int && data.clientCreatedAt >= 0 &&
+        data.totalOrders is int && data.totalOrders >= 0 &&
+        data.totalSpent is int && data.totalSpent >= 0 &&
+        data.notes is string && data.notes.size() <= 2000;
+    }
+
+    function isValidInteraction(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.localId is int && data.localId > 0 &&
+        data.memberId is int && data.memberId > 0 &&
+        data.timestamp is int && data.timestamp >= 0 &&
+        data.channel in ['WHATSAPP', 'APPEL', 'FACEBOOK', 'TIKTOK', 'RENCONTRE', 'NOTE'] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1000;
+    }
+
+    function isValidProduct(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.localId is int && data.localId > 0 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category is string && data.category.size() <= 80 &&
+        data.partnerPrice is int && data.partnerPrice >= 0 &&
+        data.sellingPrice is int && data.sellingPrice >= 0 &&
+        (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 500));
+    }
+
+    function isValidSale(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.localId is int && data.localId > 0 &&
+        (!('memberId' in data) || (data.memberId is int && data.memberId >= 0)) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120 &&
+        (!('productId' in data) || (data.productId is int && data.productId >= 0)) &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+        data.quantity is int && data.quantity >= 1 &&
+        data.partnerUnitPrice is int && data.partnerUnitPrice >= 0 &&
+        data.sellingUnitPrice is int && data.sellingUnitPrice >= 0 &&
+        data.saleDate is int && data.saleDate >= 0 &&
+        data.status in ['EN_ATTENTE', 'CONFIRMEE', 'ANNULEE'] &&
+        data.creditedCommission is int && data.creditedCommission >= 0 &&
+        data.creditedCashback is int && data.creditedCashback >= 0 &&
+        data.deliveryStatus in ['EN_PREPARATION', 'EN_COURS', 'LIVREE'] &&
+        (!('deliveredAt' in data) || (data.deliveredAt is int && data.deliveredAt >= 0));
+    }
+
+    function isValidWithdrawal(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.localId is int && data.localId > 0 &&
+        data.amount is int && data.amount > 0 &&
+        data.requestDate is int && data.requestDate >= 0 &&
+        data.note is string && data.note.size() <= 500;
+    }
+
+    function isValidFollowUp(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.localId is int && data.localId > 0 &&
+        (!('memberId' in data) || (data.memberId is int && data.memberId >= 0)) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120 &&
+        data.whatsappPhone is string && data.whatsappPhone.size() <= 40 &&
+        data.dueDate is int && data.dueDate >= 0 &&
+        data.reason in ['RELANCE_PAIEMENT', 'NOUVELLE_COMMANDE', 'SUIVI', 'ANNIVERSAIRE'] &&
+        data.productName is string && data.productName.size() <= 120 &&
+        (!('amount' in data) || (data.amount is int && data.amount >= 0)) &&
+        data.message is string && data.message.size() <= 2000 &&
+        data.done is bool &&
+        (!('completedAt' in data) || (data.completedAt is int && data.completedAt >= 0));
+    }
+
+    function isValidActivityLog(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.localId is int && data.localId > 0 &&
+        data.timestamp is int && data.timestamp >= 0 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.details is string && data.details.size() <= 1000;
+    }
+
+    // --- USER PROFILE & SUBCOLLECTIONS ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      // Registration: self-creation strictly enforces role == 'user' and active == true
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().role == 'user' &&
+        incoming().active == true &&
+        incoming().keys().hasAll(['uid', 'displayName', 'firstName', 'lastName', 'email', 'country', 'role', 'active', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'displayName', 'firstName', 'lastName', 'email', 'country', 'role', 'active', 'createdAt', 'updatedAt']) &&
+        hasValidTimestampsOnCreate(incoming()) &&
+        isValidUserProfile(incoming());
+
+      // Update: owner (if active) can update non-RBAC fields only; admin can manage role & active
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        hasValidTimestampsOnUpdate(incoming()) &&
+        incoming().uid == existing().uid &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'firstName', 'lastName', 'email', 'country', 'role', 'active', 'updatedAt'])
+          ) || (
+            isOwner(userId) &&
+            existing().active == true &&
+            incoming().role == existing().role &&
+            incoming().active == existing().active &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'firstName', 'lastName', 'email', 'country', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      match /config/{configId} {
+        allow list: if isOwner(userId);
+        allow get: if isSignedIn() && isValidId(configId) && (isOwner(userId) || isAdmin());
+        allow create: if isOwner(userId) &&
+          isValidId(configId) &&
+          isActiveUser() &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'displayName', 'userCountry', 'currencySymbol', 'commissionRate', 'cashbackRate', 'priceCoefficient', 'withdrawalThreshold', 'monthlySalesGoal', 'monthlyRecruitsGoal', 'themeMode', 'countries', 'categories', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'displayName', 'userCountry', 'currencySymbol', 'commissionRate', 'cashbackRate', 'priceCoefficient', 'withdrawalThreshold', 'monthlySalesGoal', 'monthlyRecruitsGoal', 'themeMode', 'countries', 'categories', 'createdAt', 'updatedAt']) &&
+          hasValidTimestampsOnCreate(incoming()) &&
+          isValidWorkspaceConfig(incoming());
+        allow update: if isOwner(userId) &&
+          isValidId(configId) &&
+          isActiveUser() &&
+          isValidWorkspaceConfig(incoming()) &&
+          hasValidTimestampsOnUpdate(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'userCountry', 'currencySymbol', 'commissionRate', 'cashbackRate', 'priceCoefficient', 'withdrawalThreshold', 'monthlySalesGoal', 'monthlyRecruitsGoal', 'themeMode', 'countries', 'categories', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(configId) && isActiveUser();
+      }
+
+      match /packs/{packId} {
+        allow list: if isOwner(userId);
+        allow get: if isSignedIn() && isValidId(packId) && (isOwner(userId) || isAdmin());
+        allow create: if isOwner(userId) &&
+          isValidId(packId) &&
+          isActiveUser() &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'name', 'amount', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'amount', 'createdAt', 'updatedAt']) &&
+          hasValidTimestampsOnCreate(incoming()) &&
+          isValidPack(incoming());
+        allow update: if isOwner(userId) &&
+          isValidId(packId) &&
+          isActiveUser() &&
+          isValidPack(incoming()) &&
+          hasValidTimestampsOnUpdate(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'amount', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(packId) && isActiveUser();
+      }
+
+      match /templates/{templateId} {
+        allow list: if isOwner(userId);
+        allow get: if isSignedIn() && isValidId(templateId) && (isOwner(userId) || isAdmin());
+        allow create: if isOwner(userId) &&
+          isValidId(templateId) &&
+          isActiveUser() &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'title', 'reason', 'body', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'reason', 'body', 'createdAt', 'updatedAt']) &&
+          hasValidTimestampsOnCreate(incoming()) &&
+          isValidTemplate(incoming());
+        allow update: if isOwner(userId) &&
+          isValidId(templateId) &&
+          isActiveUser() &&
+          isValidTemplate(incoming()) &&
+          hasValidTimestampsOnUpdate(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'reason', 'body', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(templateId) && isActiveUser();
+      }
+
+      match /members/{memberId} {
+        allow list: if isOwner(userId);
+        allow get: if isSignedIn() && isValidId(memberId) && (isOwner(userId) || isAdmin());
+        allow create: if isOwner(userId) &&
+          isValidId(memberId) &&
+          isActiveUser() &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'localId', 'name', 'whatsappPhone', 'country', 'status', 'packLevel', 'registrationDate', 'notes', 'interestType', 'lastActivityAt', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'localId', 'name', 'whatsappPhone', 'country', 'status', 'packLevel', 'registrationDate', 'sponsorId', 'notes', 'interestType', 'lastActivityAt', 'createdAt', 'updatedAt']) &&
+          hasValidTimestampsOnCreate(incoming()) &&
+          isValidMember(incoming());
+        allow update: if isOwner(userId) &&
+          isValidId(memberId) &&
+          isActiveUser() &&
+          isValidMember(incoming()) &&
+          hasValidTimestampsOnUpdate(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().localId == existing().localId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'whatsappPhone', 'country', 'status', 'packLevel', 'registrationDate', 'sponsorId', 'notes', 'interestType', 'lastActivityAt', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(memberId) && isActiveUser();
+      }
+
+      match /clients/{clientId} {
+        allow list: if isOwner(userId);
+        allow get: if isSignedIn() && isValidId(clientId) && (isOwner(userId) || isAdmin());
+        allow create: if isOwner(userId) &&
+          isValidId(clientId) &&
+          isActiveUser() &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'localId', 'name', 'whatsappPhone', 'country', 'interestType', 'clientCreatedAt', 'totalOrders', 'totalSpent', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'localId', 'memberId', 'name', 'whatsappPhone', 'country', 'interestType', 'clientCreatedAt', 'totalOrders', 'totalSpent', 'notes', 'createdAt', 'updatedAt']) &&
+          hasValidTimestampsOnCreate(incoming()) &&
+          isValidClient(incoming());
+        allow update: if isOwner(userId) &&
+          isValidId(clientId) &&
+          isActiveUser() &&
+          isValidClient(incoming()) &&
+          hasValidTimestampsOnUpdate(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().localId == existing().localId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'name', 'whatsappPhone', 'country', 'interestType', 'clientCreatedAt', 'totalOrders', 'totalSpent', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(clientId) && isActiveUser();
+      }
+
+      match /interactions/{interactionId} {
+        allow list: if isOwner(userId);
+        allow get: if isSignedIn() && isValidId(interactionId) && (isOwner(userId) || isAdmin());
+        allow create: if isOwner(userId) &&
+          isValidId(interactionId) &&
+          isActiveUser() &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'localId', 'memberId', 'timestamp', 'channel', 'summary', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'localId', 'memberId', 'timestamp', 'channel', 'summary', 'createdAt', 'updatedAt']) &&
+          hasValidTimestampsOnCreate(incoming()) &&
+          isValidInteraction(incoming());
+        allow update: if isOwner(userId) &&
+          isValidId(interactionId) &&
+          isActiveUser() &&
+          isValidInteraction(incoming()) &&
+          hasValidTimestampsOnUpdate(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().localId == existing().localId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'timestamp', 'channel', 'summary', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(interactionId) && isActiveUser();
+      }
+
+      match /products/{productId} {
+        allow list: if isOwner(userId);
+        allow get: if isSignedIn() && isValidId(productId) && (isOwner(userId) || isAdmin());
+        allow create: if isOwner(userId) &&
+          isValidId(productId) &&
+          isActiveUser() &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'localId', 'name', 'category', 'partnerPrice', 'sellingPrice', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'localId', 'name', 'category', 'partnerPrice', 'sellingPrice', 'photoUri', 'createdAt', 'updatedAt']) &&
+          hasValidTimestampsOnCreate(incoming()) &&
+          isValidProduct(incoming());
+        allow update: if isOwner(userId) &&
+          isValidId(productId) &&
+          isActiveUser() &&
+          isValidProduct(incoming()) &&
+          hasValidTimestampsOnUpdate(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().localId == existing().localId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'partnerPrice', 'sellingPrice', 'photoUri', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(productId) && isActiveUser();
+      }
+
+      match /sales/{saleId} {
+        allow list: if isOwner(userId);
+        allow get: if isSignedIn() && isValidId(saleId) && (isOwner(userId) || isAdmin());
+        allow create: if isOwner(userId) &&
+          isValidId(saleId) &&
+          isActiveUser() &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'localId', 'clientName', 'productName', 'quantity', 'partnerUnitPrice', 'sellingUnitPrice', 'saleDate', 'status', 'creditedCommission', 'creditedCashback', 'deliveryStatus', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'localId', 'memberId', 'clientName', 'productId', 'productName', 'quantity', 'partnerUnitPrice', 'sellingUnitPrice', 'saleDate', 'status', 'creditedCommission', 'creditedCashback', 'deliveryStatus', 'deliveredAt', 'createdAt', 'updatedAt']) &&
+          hasValidTimestampsOnCreate(incoming()) &&
+          isValidSale(incoming());
+        allow update: if isOwner(userId) &&
+          isValidId(saleId) &&
+          isActiveUser() &&
+          isValidSale(incoming()) &&
+          hasValidTimestampsOnUpdate(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().localId == existing().localId &&
+          existing().status != 'ANNULEE' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'clientName', 'productId', 'productName', 'quantity', 'partnerUnitPrice', 'sellingUnitPrice', 'saleDate', 'status', 'creditedCommission', 'creditedCashback', 'deliveryStatus', 'deliveredAt', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(saleId) && isActiveUser();
+      }
+
+      match /withdrawals/{withdrawalId} {
+        allow list: if isOwner(userId);
+        allow get: if isSignedIn() && isValidId(withdrawalId) && (isOwner(userId) || isAdmin());
+        allow create: if isOwner(userId) &&
+          isValidId(withdrawalId) &&
+          isActiveUser() &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'localId', 'amount', 'requestDate', 'note', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'localId', 'amount', 'requestDate', 'note', 'createdAt', 'updatedAt']) &&
+          hasValidTimestampsOnCreate(incoming()) &&
+          isValidWithdrawal(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(withdrawalId) && isActiveUser();
+      }
+
+      match /followUps/{followUpId} {
+        allow list: if isOwner(userId);
+        allow get: if isSignedIn() && isValidId(followUpId) && (isOwner(userId) || isAdmin());
+        allow create: if isOwner(userId) &&
+          isValidId(followUpId) &&
+          isActiveUser() &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'localId', 'clientName', 'whatsappPhone', 'dueDate', 'reason', 'productName', 'message', 'done', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'localId', 'memberId', 'clientName', 'whatsappPhone', 'dueDate', 'reason', 'productName', 'amount', 'message', 'done', 'completedAt', 'createdAt', 'updatedAt']) &&
+          hasValidTimestampsOnCreate(incoming()) &&
+          isValidFollowUp(incoming());
+        allow update: if isOwner(userId) &&
+          isValidId(followUpId) &&
+          isActiveUser() &&
+          isValidFollowUp(incoming()) &&
+          hasValidTimestampsOnUpdate(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().localId == existing().localId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'clientName', 'whatsappPhone', 'dueDate', 'reason', 'productName', 'amount', 'message', 'done', 'completedAt', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(followUpId) && isActiveUser();
+      }
+
+      match /activityLogs/{logId} {
+        allow list: if isOwner(userId);
+        allow get: if isSignedIn() && isValidId(logId) && (isOwner(userId) || isAdmin());
+        allow create: if isOwner(userId) &&
+          isValidId(logId) &&
+          isActiveUser() &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'localId', 'timestamp', 'title', 'details', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'localId', 'timestamp', 'title', 'details', 'createdAt', 'updatedAt']) &&
+          hasValidTimestampsOnCreate(incoming()) &&
+          isValidActivityLog(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(logId) && isActiveUser();
+      }
+    }
+  }
+}

@@ -43,8 +43,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -65,20 +69,28 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.data.firebase.AuthRepository
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.UiEvent
+import com.example.ui.screens.AccountDisabledScreen
 import com.example.ui.screens.AdminScreen
 import com.example.ui.screens.AiAssistantScreen
+import com.example.ui.screens.CountryOnboardingScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.FirebaseAuthScreen
 import com.example.ui.screens.FollowUpsScreen
-import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.MembersScreen
+import com.example.ui.screens.PinLockScreen
+import com.example.ui.screens.ProfileLoadErrorScreen
 import com.example.ui.screens.SalesScreen
 import com.example.ui.theme.LongrichProTheme
 import com.example.util.Formatters
 import com.example.util.NotificationHelper
 import com.example.util.configureAppCheck
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -106,75 +118,164 @@ class MainActivity : ComponentActivity() {
     configureAppCheck(this, intent)
     enableEdgeToEdge()
     setContent {
-      val viewModel: MainViewModel = viewModel()
-      val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-      val authError by viewModel.authError.collectAsStateWithLifecycle()
-      val forgotPasswordError by viewModel.forgotPasswordError.collectAsStateWithLifecycle()
-      val adminAuthError by viewModel.adminAuthError.collectAsStateWithLifecycle()
-      val snackbarHostState = remember { SnackbarHostState() }
-      val lifecycleOwner = LocalLifecycleOwner.current
+      val appContext = applicationContext
+      val auth = remember { Firebase.auth }
+      val authRepository = remember(auth) { AuthRepository(auth) }
+      val currentUser by
+        authRepository
+          .observeAuthState()
+          .collectAsStateWithLifecycle(initialValue = authRepository.currentUser())
+
+      var isCheckingInitialAuth by remember {
+        mutableStateOf(authRepository.currentUser() == null)
+      }
 
       LaunchedEffect(Unit) {
-        viewModel.events.collect { event ->
-          when (event) {
-            is UiEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
+        if (authRepository.currentUser() == null) {
+          authRepository.attemptAutoSignIn(this@MainActivity)
+        }
+        isCheckingInitialAuth = false
+      }
+
+      if (isCheckingInitialAuth) {
+        LongrichProTheme {
+          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
           }
         }
-      }
-
-      // Check 5-minute auto-lock every 5 seconds while unlocked
-      LaunchedEffect(uiState.isAuthenticated) {
-        while (isActive && uiState.isAuthenticated) {
-          delay(5_000L)
-          viewModel.checkAutoLockTimeout()
+      } else if (currentUser == null) {
+        LongrichProTheme {
+          FirebaseAuthScreen(
+            authRepository = authRepository,
+            onAuthSuccess = {},
+          )
         }
-      }
+      } else {
+        val uid = currentUser!!.uid
+        var profileRetryKey by remember(uid) { mutableIntStateOf(0) }
 
-      // Also check timeout immediately when returning to the app from background
-      DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-          if (event == Lifecycle.Event.ON_RESUME) {
-            viewModel.checkAutoLockTimeout()
+        key(uid, profileRetryKey) {
+          val db = remember(uid) {
+            FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
           }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-      }
+          val viewModel: MainViewModel =
+            viewModel(
+              key = "$uid:$profileRetryKey",
+              factory =
+                MainViewModel.factory(
+                  currentUserId = uid,
+                  appContext = appContext,
+                  firestoreDb = db,
+                  auth = auth,
+                  authRepository = authRepository,
+                ),
+            )
+          val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+          val pinError by viewModel.pinError.collectAsStateWithLifecycle()
+          val onboardingError by viewModel.onboardingError.collectAsStateWithLifecycle()
+          val isSavingOnboarding by viewModel.isSavingOnboarding.collectAsStateWithLifecycle()
+          val appCheckTestStatus by viewModel.appCheckTestStatus.collectAsStateWithLifecycle()
+          val snackbarHostState = remember { SnackbarHostState() }
+          val lifecycleOwner = LocalLifecycleOwner.current
 
-      LongrichProTheme(themeMode = uiState.settings.themeMode) {
-        when {
-          uiState.isLoading -> {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-              CircularProgressIndicator()
+          LaunchedEffect(viewModel) {
+            viewModel.events.collect { event ->
+              when (event) {
+                is UiEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
+              }
             }
           }
-          !uiState.isAuthenticated -> {
-            LoginScreen(
-              hasPassword = uiState.hasPassword,
-              hasPin = uiState.hasPin,
-              savedUsers = uiState.savedUsers,
-              activeUser = uiState.activeUser,
-              isSessionConnected = uiState.isSessionConnected,
-              displayName = uiState.settings.displayName,
-              authError = authError,
-              forgotPasswordError = forgotPasswordError,
-              onCreateAccount = viewModel::createAccount,
-              onSetupMissingPin = viewModel::setupMissingPin,
-              onUnlockWithPin = viewModel::unlockWithPin,
-              onLoginWithPassword = viewModel::loginWithPassword,
-              onDisconnectSession = viewModel::signOut,
-              onResetForgottenPassword = viewModel::resetForgottenPassword,
-              onClearError = viewModel::clearAuthError,
-              onClearForgotPasswordError = viewModel::clearForgotPasswordError,
-            )
+
+          // Check 5-minute PIN auto-lock every 5 seconds while unlocked
+          LaunchedEffect(
+            uiState.hasPin,
+            uiState.isPinLocked,
+            uiState.needsCountryOnboarding,
+            uiState.isAccountDisabled,
+          ) {
+            while (
+              isActive &&
+                uiState.hasPin &&
+                !uiState.isPinLocked &&
+                !uiState.needsCountryOnboarding &&
+                !uiState.isAccountDisabled
+            ) {
+              delay(5_000L)
+              viewModel.checkAutoLockTimeout()
+            }
           }
-          else -> {
-            MainAppShell(
-              uiState = uiState,
-              adminAuthError = adminAuthError,
-              snackbarHostState = snackbarHostState,
-              viewModel = viewModel,
-            )
+
+          // Also check timeout immediately when returning to the app from background
+          DisposableEffect(lifecycleOwner, viewModel) {
+            val observer = LifecycleEventObserver { _, event ->
+              if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.checkAutoLockTimeout()
+              }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+          }
+
+          LongrichProTheme(themeMode = uiState.settings.themeMode) {
+            when {
+              !uiState.isProfileLoaded -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                  CircularProgressIndicator()
+                }
+              }
+              uiState.isAccountDisabled -> {
+                AccountDisabledScreen(
+                  email = uiState.userProfile?.email ?: currentUser?.email.orEmpty(),
+                  onSignOut = { viewModel.signOut(this@MainActivity) },
+                )
+              }
+              uiState.profileError != null && uiState.userProfile == null -> {
+                ProfileLoadErrorScreen(
+                  errorMessage = uiState.profileError!!,
+                  onRetry = { profileRetryKey++ },
+                  onSignOut = { viewModel.signOut(this@MainActivity) },
+                )
+              }
+              uiState.needsCountryOnboarding -> {
+                val fullNameParts =
+                  (currentUser?.displayName ?: uiState.userProfile?.displayName ?: "")
+                    .trim()
+                    .split(Regex("\\s+"), limit = 2)
+                CountryOnboardingScreen(
+                  defaultFirstName =
+                    uiState.userProfile?.firstName?.ifBlank { null }
+                      ?: fullNameParts.getOrNull(0).orEmpty(),
+                  defaultLastName =
+                    uiState.userProfile?.lastName?.ifBlank { null }
+                      ?: fullNameParts.getOrNull(1).orEmpty(),
+                  email = currentUser?.email ?: uiState.userProfile?.email.orEmpty(),
+                  initialCountry = uiState.userProfile?.country.orEmpty(),
+                  isSaving = isSavingOnboarding,
+                  errorText = onboardingError,
+                  onClearError = viewModel::clearOnboardingError,
+                  onSubmit = viewModel::completeCountryOnboarding,
+                  onSignOut = { viewModel.signOut(this@MainActivity) },
+                )
+              }
+              uiState.isPinLocked -> {
+                PinLockScreen(
+                  userProfile = uiState.userProfile,
+                  pinError = pinError,
+                  onUnlockWithPin = viewModel::unlockWithPin,
+                  onClearPinError = viewModel::clearPinError,
+                  onSignOut = { viewModel.signOut(this@MainActivity) },
+                )
+              }
+              else -> {
+                MainAppShell(
+                  uiState = uiState,
+                  appCheckTestStatus = appCheckTestStatus,
+                  snackbarHostState = snackbarHostState,
+                  viewModel = viewModel,
+                  onSignOut = { viewModel.signOut(this@MainActivity) },
+                )
+              }
+            }
           }
         }
       }
@@ -185,9 +286,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MainAppShell(
   uiState: MainUiState,
-  adminAuthError: String?,
+  appCheckTestStatus: String?,
   snackbarHostState: SnackbarHostState,
   viewModel: MainViewModel,
+  onSignOut: () -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -206,8 +308,8 @@ private fun MainAppShell(
   }
 
   // Smart automation: trigger Android notification when follow-ups are due
-  LaunchedEffect(uiState.isAuthenticated, dueCount, firstDueClientName) {
-    if (uiState.isAuthenticated && dueCount > 0) {
+  LaunchedEffect(dueCount, firstDueClientName) {
+    if (dueCount > 0) {
       NotificationHelper.notifyDueFollowUps(
         context = context,
         dueCount = dueCount,
@@ -216,9 +318,9 @@ private fun MainAppShell(
     }
   }
 
-  // Admin icon ONLY appears when uiState.isAdminTabVisible is true (unlocked via 61704492)
+  // Admin icon ONLY appears when server-backed Firestore profile grants ADMIN role
   val navItems =
-    remember(dueCount, uiState.isAdminTabVisible) {
+    remember(dueCount, uiState.isAdminUser) {
       buildList {
         add(
           NavItem(
@@ -266,7 +368,7 @@ private fun MainAppShell(
             testTag = "nav_ai",
           )
         )
-        if (uiState.isAdminTabVisible) {
+        if (uiState.isAdminUser) {
           add(
             NavItem(
               label = "Admin",
@@ -289,9 +391,9 @@ private fun MainAppShell(
     }
   }
 
-  // If Admin is locked while viewing AdminRoute, automatically return to Dashboard
-  LaunchedEffect(uiState.isAdminTabVisible, currentDestination) {
-    if (!uiState.isAdminTabVisible && currentDestination?.hasRoute(AdminRoute::class) == true) {
+  // If Admin role is revoked server-side while viewing AdminRoute, return to Dashboard
+  LaunchedEffect(uiState.isAdminUser, currentDestination) {
+    if (!uiState.isAdminUser && currentDestination?.hasRoute(AdminRoute::class) == true) {
       navigateTo(DashboardRoute)
     }
   }
@@ -365,12 +467,12 @@ private fun MainAppShell(
           composable<DashboardRoute> {
             DashboardScreen(
               uiState = uiState,
-              adminAuthError = adminAuthError,
               onToggleTheme = viewModel::cycleThemeMode,
               onLock = viewModel::lockApp,
-              onSignOut = viewModel::signOut,
-              onUnlockAdmin = viewModel::unlockAdmin,
-              onClearAdminAuthError = viewModel::clearAdminAuthError,
+              onSignOut = onSignOut,
+              onSyncCloudNow = viewModel::syncCloudNow,
+              onSetupOrChangePin = viewModel::setupOrChangePin,
+              onDisablePin = viewModel::disablePin,
               onOpenAdmin = { navigateTo(AdminRoute) },
               onOpenFollowUps = { navigateTo(FollowUpsRoute) },
               onOpenSales = { navigateTo(SalesRoute) },
@@ -430,17 +532,19 @@ private fun MainAppShell(
           composable<AdminRoute> {
             AdminScreen(
               uiState = uiState,
-              adminAuthError = adminAuthError,
-              onUnlockAdmin = { code -> viewModel.unlockAdmin(code) },
-              onLockAdmin = viewModel::lockAdmin,
-              onClearAdminAuthError = viewModel::clearAdminAuthError,
+              appCheckTestStatus = appCheckTestStatus,
+              onSyncCloudNow = viewModel::syncCloudNow,
               onSaveSettings = viewModel::saveSettings,
               onSaveCountries = viewModel::saveCountries,
               onSavePacks = viewModel::savePacks,
               onSaveCategories = viewModel::saveCategories,
               onSaveTemplates = viewModel::saveTemplates,
-              onChangePassword = viewModel::changePassword,
-              onChangePin = viewModel::changePin,
+              onToggleUserActive = viewModel::toggleUserAccountActive,
+              onToggleUserRole = viewModel::toggleUserAdminRole,
+              onSetupOrChangePin = viewModel::setupOrChangePin,
+              onDisablePin = viewModel::disablePin,
+              onRefreshEmailVerification = viewModel::refreshEmailVerification,
+              onTestAppCheckToken = viewModel::testAppCheckToken,
               onExportBackupJson = viewModel::exportBackupJson,
               onImportBackupJson = viewModel::importBackupJson,
               onExportMembersCsv = viewModel::exportMembersCsv,

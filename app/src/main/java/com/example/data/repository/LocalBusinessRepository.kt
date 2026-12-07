@@ -1,6 +1,8 @@
 package com.example.data.repository
 
+import android.util.Log
 import androidx.room.withTransaction
+import com.example.data.firebase.FirestoreCloudGateway
 import com.example.data.local.ActivityLogEntity
 import com.example.data.local.AppDatabase
 import com.example.data.local.ClientEntity
@@ -28,27 +30,31 @@ import com.example.model.Product
 import com.example.model.ReminderReason
 import com.example.model.Sale
 import com.example.model.SaleStatus
-import com.example.model.UserAccount
-import com.example.model.UserProfileSummary
 import com.example.model.Withdrawal
-import com.example.model.toProfileSummary
 import com.example.util.BusinessCalculations
 import com.example.util.CsvImportResult
 import com.example.util.Formatters
 import com.example.util.PasswordHasher
-import com.example.util.PinMatchResult
-import com.example.util.UserAccountMatcher
-import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+private const val REPO_TAG = "LocalBusinessRepository"
 
 class LocalBusinessRepository(
   private val database: AppDatabase,
   private val preferencesStore: PreferencesStore,
+  private val cloudGateway: FirestoreCloudGateway? = null,
 ) : BusinessDataSource {
+
+  private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   private val json = Json {
     prettyPrint = true
@@ -65,14 +71,7 @@ class LocalBusinessRepository(
   private val followUpDao = database.followUpDao()
   private val activityLogDao = database.activityLogDao()
 
-  override val hasPassword: Flow<Boolean> = preferencesStore.hasPasswordFlow
-  override val hasPin: Flow<Boolean> = preferencesStore.hasPinFlow
-  override val savedUsers: Flow<List<UserProfileSummary>> =
-    preferencesStore.usersFlow.map { users -> users.map { it.toProfileSummary() } }
-  override val activeUser: Flow<UserProfileSummary?> =
-    preferencesStore.activeUserFlow.map { it?.toProfileSummary() }
-  override val isSessionConnected: Flow<Boolean> = preferencesStore.isSessionConnectedFlow
-
+  override val isPinLocked: Flow<Boolean> = preferencesStore.isPinLockedFlow
   override val settings: Flow<AppSettings> = preferencesStore.settingsFlow
   override val countries: Flow<List<String>> = preferencesStore.countriesFlow
   override val packs: Flow<List<MembershipPack>> = preferencesStore.packsFlow
@@ -103,198 +102,160 @@ class LocalBusinessRepository(
   override val activityLogs: Flow<List<ActivityLog>> =
     activityLogDao.observeRecent().map { list -> list.map { it.toDomain() } }
 
+  private fun mirrorCloud(block: suspend (FirestoreCloudGateway) -> Unit) {
+    val gateway = cloudGateway ?: return
+    syncScope.launch {
+      try {
+        block(gateway)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(REPO_TAG, "Background cloud mirror skipped: ${e.message}")
+      }
+    }
+  }
+
   private suspend fun logAction(title: String, details: String) {
-    activityLogDao.insert(
-      ActivityLogEntity(
-        timestamp = System.currentTimeMillis(),
-        title = title,
-        details = details,
-      )
-    )
-  }
-
-  override suspend fun createAccount(
-    country: String,
-    lastName: String,
-    firstName: String,
-    password: String,
-    pin: String,
-  ): UserProfileSummary {
-    val cleanCountry = country.trim()
-    val cleanLastName = lastName.trim()
-    val cleanFirstName = firstName.trim()
-    val now = System.currentTimeMillis()
-    val passSalt = PasswordHasher.generateSalt()
-    val passHash = PasswordHasher.hashPassword(password, passSalt)
-    val pinSalt = PasswordHasher.generateSalt()
-    val pinHash = PasswordHasher.hashPassword(pin, pinSalt)
-    val account =
-      UserAccount(
-        id = UUID.randomUUID().toString(),
-        firstName = cleanFirstName,
-        lastName = cleanLastName,
-        country = cleanCountry,
-        passwordHash = passHash,
-        passwordSalt = passSalt,
-        pinHash = pinHash,
-        pinSalt = pinSalt,
-        createdAt = now,
-        lastLoginAt = now,
-      )
-    preferencesStore.addUserAndConnect(account)
-    logAction("Compte créé", "$cleanFirstName $cleanLastName ($cleanCountry) — PIN à 5 chiffres activé.")
-    return account.toProfileSummary()
-  }
-
-  override suspend fun setPin(pin: String) {
-    val active = preferencesStore.getActiveUserOnce() ?: return
-    val pinSalt = PasswordHasher.generateSalt()
-    val pinHash = PasswordHasher.hashPassword(pin, pinSalt)
-    preferencesStore.updateUserPin(active.id, pinHash, pinSalt, markConnected = true)
-    logAction("Code PIN configuré", "Déverrouillage par PIN à 5 chiffres activé pour ${active.fullName}.")
-  }
-
-  override suspend fun loginWithPassword(
-    password: String,
-    preferredUserId: String?,
-  ): AuthLoginResult {
-    if (verifyAdminAccessCode(password)) {
-      logAction("Connexion administrateur", "Session administrateur ouverte.")
-      return AuthLoginResult.AdminSignedIn
-    }
-    val users = preferencesStore.getUsersOnce()
-    val active = preferencesStore.getActiveUserOnce()
-    val matched =
-      UserAccountMatcher.recognizeByPassword(
-        users = users,
-        password = password,
-        preferredUserId = preferredUserId ?: active?.id,
-      ) ?: return AuthLoginResult.InvalidCredentials
-    preferencesStore.connectUserSession(matched.id)
-    logAction("Connexion utilisateur", "${matched.fullName} (${matched.country}) connecté par mot de passe.")
-    return AuthLoginResult.UserSignedIn(matched.toProfileSummary())
-  }
-
-  override suspend fun loginOrUnlockWithPin(
-    pin: String,
-    preferredUserId: String?,
-    restrictToActiveSession: Boolean,
-  ): PinLoginResult {
-    val users = preferencesStore.getUsersOnce()
-    val active = preferencesStore.getActiveUserOnce()
-    val effectivePreferred =
-      if (restrictToActiveSession) active?.id ?: preferredUserId else preferredUserId
-    return when (
-      val match =
-        UserAccountMatcher.recognizeByPin(
-          users = users,
-          pin = pin,
-          preferredUserId = effectivePreferred,
-          restrictToPreferred = restrictToActiveSession,
+    val timestamp = System.currentTimeMillis()
+    val id =
+      activityLogDao.insert(
+        ActivityLogEntity(
+          timestamp = timestamp,
+          title = title,
+          details = details,
         )
-    ) {
-      is PinMatchResult.Matched -> {
-        preferencesStore.connectUserSession(match.user.id)
-        PinLoginResult.Unlocked(match.user.toProfileSummary())
-      }
-      is PinMatchResult.Ambiguous -> {
-        PinLoginResult.Ambiguous(match.candidates.map { it.toProfileSummary() })
-      }
-      PinMatchResult.NotFound -> PinLoginResult.InvalidPin
+      )
+    val log = ActivityLog(id = id, timestamp = timestamp, title = title, details = details)
+    mirrorCloud { it.createActivityLog(log) }
+  }
+
+  private suspend fun clearAllRoomTables() {
+    database.withTransaction {
+      memberDao.deleteAll()
+      clientDao.deleteAll()
+      interactionDao.deleteAll()
+      productDao.deleteAll()
+      saleDao.deleteAll()
+      withdrawalDao.deleteAll()
+      followUpDao.deleteAll()
+      activityLogDao.deleteAll()
     }
   }
 
-  override suspend fun disconnectSession() {
-    val active = preferencesStore.getActiveUserOnce()
-    preferencesStore.disconnectSession()
-    if (active != null) {
-      logAction("Déconnexion", "${active.fullName} s'est déconnecté(e).")
-    }
-  }
-
-  override suspend fun verifyOwnerPassword(password: String): Boolean {
-    val users = preferencesStore.getUsersOnce()
-    val active = preferencesStore.getActiveUserOnce()
-    return UserAccountMatcher.recognizeByPassword(users, password, active?.id) != null
-  }
-
-  override suspend fun verifyPin(pin: String): Boolean {
-    val users = preferencesStore.getUsersOnce()
-    val active = preferencesStore.getActiveUserOnce()
-    return UserAccountMatcher.recognizeByPin(
-      users = users,
-      pin = pin,
-      preferredUserId = active?.id,
-      restrictToPreferred = active != null,
-    ) is PinMatchResult.Matched
-  }
-
-  override fun verifyAdminAccessCode(code: String): Boolean {
-    return PasswordHasher.verifyAdminAccessCode(code)
-  }
-
-  override suspend fun changeOwnerPassword(
-    currentPassword: String,
-    newPassword: String,
-  ): Boolean {
-    val users = preferencesStore.getUsersOnce()
-    val active = preferencesStore.getActiveUserOnce()
-    val target =
-      active?.takeIf {
-        PasswordHasher.verifyPassword(currentPassword, it.passwordSalt, it.passwordHash)
-      } ?: UserAccountMatcher.recognizeByPassword(users, currentPassword, active?.id)
-        ?: return false
-    val salt = PasswordHasher.generateSalt()
-    val hash = PasswordHasher.hashPassword(newPassword, salt)
-    preferencesStore.updateUserPassword(target.id, hash, salt)
-    logAction("Mot de passe modifié", "Le mot de passe de ${target.fullName} a été mis à jour.")
-    return true
-  }
-
-  override suspend fun resetForgottenPassword(
-    lastName: String,
-    firstName: String,
-    country: String,
-    pin: String,
-    newPassword: String,
+  override suspend fun syncWithCloudForUser(
+    uid: String,
+    countryHint: String,
+    displayNameHint: String,
   ): Result<Unit> {
-    val users = preferencesStore.getUsersOnce()
-    if (users.isEmpty()) {
-      return Result.failure(IllegalStateException("Aucun compte local trouvé."))
-    }
-    val matchedUser =
-      UserAccountMatcher.findForIdentityReset(users, lastName, firstName, country)
-        ?: return Result.failure(
-          IllegalArgumentException("Aucun compte ne correspond à ce Nom, Prénom et Pays.")
-        )
-
-    val hasPinConfigured = matchedUser.pinHash.isNotBlank() && matchedUser.pinSalt.isNotBlank()
-    if (hasPinConfigured &&
-      !PasswordHasher.verifyPassword(pin, matchedUser.pinSalt, matchedUser.pinHash)
-    ) {
-      return Result.failure(IllegalArgumentException("Le code PIN à 5 chiffres est incorrect pour ce compte."))
+    if (uid.isBlank()) return Result.failure(IllegalArgumentException("UID invalide."))
+    val previousUid = preferencesStore.getSyncedOwnerUidOnce()
+    if (previousUid != null && previousUid != uid) {
+      clearAllRoomTables()
+      preferencesStore.resetPreferencesForAccountSwitch(uid)
+    } else if (previousUid == null) {
+      preferencesStore.setSyncedOwnerUid(uid)
     }
 
-    val salt = PasswordHasher.generateSalt()
-    val hash = PasswordHasher.hashPassword(newPassword, salt)
-    preferencesStore.updateUserPassword(matchedUser.id, hash, salt)
-    logAction("Mot de passe réinitialisé", "Mot de passe réinitialisé pour ${matchedUser.fullName}.")
-    return Result.success(Unit)
+    val currentSettings = settings.first()
+    val updatedSettings =
+      currentSettings.copy(
+        displayName =
+          displayNameHint.trim().ifBlank { currentSettings.displayName },
+        userCountry = countryHint.trim().ifBlank { currentSettings.userCountry },
+      )
+    preferencesStore.saveSettings(updatedSettings)
+    if (updatedSettings.userCountry.isNotBlank()) {
+      preferencesStore.ensureCountryIncluded(updatedSettings.userCountry)
+    }
+
+    val gateway = cloudGateway ?: return Result.success(Unit)
+    val pull = gateway.pullWorkspaceSnapshot(uid).getOrElse { return Result.failure(it) }
+
+    if (pull.hasAnyRemoteBusinessData) {
+      database.withTransaction {
+        memberDao.deleteAll()
+        clientDao.deleteAll()
+        interactionDao.deleteAll()
+        productDao.deleteAll()
+        saleDao.deleteAll()
+        withdrawalDao.deleteAll()
+        followUpDao.deleteAll()
+        activityLogDao.deleteAll()
+
+        memberDao.insertAll(pull.members.map { MemberEntity.fromDomain(it) })
+        clientDao.insertAll(pull.clients.map { ClientEntity.fromDomain(it) })
+        interactionDao.insertAll(pull.interactions.map { MemberInteractionEntity.fromDomain(it) })
+        productDao.insertAll(pull.products.map { ProductEntity.fromDomain(it) })
+        saleDao.insertAll(pull.sales.map { SaleEntity.fromDomain(it) })
+        withdrawalDao.insertAll(pull.withdrawals.map { WithdrawalEntity.fromDomain(it) })
+        followUpDao.insertAll(pull.followUps.map { FollowUpEntity.fromDomain(it) })
+        activityLogDao.insertAll(pull.activityLogs.map { ActivityLogEntity.fromDomain(it) })
+      }
+      pull.settings?.let { remoteSettings ->
+        val mergedSettings =
+          remoteSettings.copy(
+            displayName = displayNameHint.trim().ifBlank { remoteSettings.displayName },
+            userCountry = countryHint.trim().ifBlank { remoteSettings.userCountry },
+          )
+        preferencesStore.saveSettings(mergedSettings)
+      }
+      pull.countries?.let { preferencesStore.saveCountries(it) }
+      pull.categories?.let { preferencesStore.saveCategories(it) }
+      pull.packs?.let { preferencesStore.savePacks(it) }
+      pull.templates?.let { preferencesStore.saveTemplates(it) }
+      return Result.success(Unit)
+    } else {
+      val localSettings = settings.first()
+      val localCountries = countries.first()
+      val localCategories = categories.first()
+      val localPacks = packs.first()
+      val localTemplates = templates.first()
+      return gateway.pushFullWorkspace(
+        settings = localSettings,
+        countries = localCountries,
+        categories = localCategories,
+        packs = localPacks,
+        templates = localTemplates,
+        members = memberDao.getAllOnce().map { it.toDomain() },
+        clients = clientDao.getAllOnce().map { it.toDomain() },
+        interactions = interactionDao.getAllOnce().map { it.toDomain() },
+        products = productDao.getAllOnce().map { it.toDomain() },
+        sales = saleDao.getAllOnce().map { it.toDomain() },
+        withdrawals = withdrawalDao.getAllOnce().map { it.toDomain() },
+        followUps = followUpDao.getAllOnce().map { it.toDomain() },
+        activityLogs = activityLogDao.getAllOnce().map { it.toDomain() },
+      )
+    }
   }
 
-  override suspend fun changePin(currentPassword: String, newPin: String): Boolean {
-    val users = preferencesStore.getUsersOnce()
-    val active = preferencesStore.getActiveUserOnce()
-    val target =
-      active?.takeIf {
-        PasswordHasher.verifyPassword(currentPassword, it.passwordSalt, it.passwordHash)
-      } ?: UserAccountMatcher.recognizeByPassword(users, currentPassword, active?.id)
-        ?: return false
+  override suspend fun clearWorkspaceOnSignOut() {
+    clearAllRoomTables()
+    preferencesStore.resetPreferencesForAccountSwitch(null)
+  }
+
+  override fun hasPinForUser(uid: String): Flow<Boolean> = preferencesStore.hasPinForUidFlow(uid)
+
+  override suspend fun setPinForUser(uid: String, pin: String) {
     val salt = PasswordHasher.generateSalt()
-    val hash = PasswordHasher.hashPassword(newPin, salt)
-    preferencesStore.updateUserPin(target.id, hash, salt)
-    logAction("Code PIN modifié", "Le code PIN à 5 chiffres de ${target.fullName} a été mis à jour.")
-    return true
+    val hash = PasswordHasher.hashPassword(pin, salt)
+    preferencesStore.savePinForUid(uid, hash, salt)
+    preferencesStore.setAppLocked(false)
+    logAction("Code PIN configuré", "Verrouillage rapide par code PIN à 5 chiffres activé.")
+  }
+
+  override suspend fun verifyPinForUser(uid: String, pin: String): Boolean {
+    if (pin.length != 5 || !pin.all { it.isDigit() }) return false
+    val (hash, salt) = preferencesStore.getPinForUidOnce(uid) ?: return false
+    return PasswordHasher.verifyPassword(pin, salt, hash)
+  }
+
+  override suspend fun clearPinForUser(uid: String) {
+    preferencesStore.clearPinForUid(uid)
+    logAction("Code PIN désactivé", "Le verrouillage rapide par code PIN a été désactivé.")
+  }
+
+  override suspend fun setAppLocked(locked: Boolean) {
+    preferencesStore.setAppLocked(locked)
   }
 
   override suspend fun updateSettings(settings: AppSettings, logMessage: String?) {
@@ -302,125 +263,147 @@ class LocalBusinessRepository(
     if (!logMessage.isNullOrBlank()) {
       logAction("Paramètre modifié", logMessage)
     }
+    val allCountries = countries.first()
+    val allCategories = categories.first()
+    mirrorCloud { it.saveWorkspaceConfig(settings, allCountries, allCategories) }
   }
 
   override suspend fun updateCountries(countries: List<String>) {
     preferencesStore.saveCountries(countries)
     logAction("Liste des pays mise à jour", "${countries.size} pays enregistrés.")
+    val currentSettings = settings.first()
+    val allCategories = categories.first()
+    mirrorCloud { it.saveWorkspaceConfig(currentSettings, countries, allCategories) }
   }
 
   override suspend fun updatePacks(packs: List<MembershipPack>) {
     preferencesStore.savePacks(packs)
     logAction("Packs d'adhésion mis à jour", "${packs.size} packs configurés.")
+    mirrorCloud { it.syncPacks(packs) }
   }
 
   override suspend fun updateCategories(categories: List<String>) {
     preferencesStore.saveCategories(categories)
     logAction("Catégories mises à jour", "${categories.size} catégories configurées.")
+    val currentSettings = settings.first()
+    val allCountries = countries.first()
+    mirrorCloud { it.saveWorkspaceConfig(currentSettings, allCountries, categories) }
   }
 
   override suspend fun updateTemplates(templates: List<MessageTemplate>) {
     preferencesStore.saveTemplates(templates)
     logAction("Modèles WhatsApp mis à jour", "${templates.size} modèles disponibles.")
+    mirrorCloud { it.syncTemplates(templates) }
   }
 
-  /**
-   * Automations triggered on member save:
-   * 1. When a NEW prospect is added in prospect pipeline stages, automatically creates a follow-up task.
-   * 2. When a prospect becomes CLIENT or PARTENAIRE, automatically creates their Client card.
-   * 3. Logs status changes and initial notes in member_interactions.
-   */
   override suspend fun upsertMember(member: Member): Long {
-    return database.withTransaction {
-      val now = System.currentTimeMillis()
-      val isNew = member.id == 0L
-      val previous = if (!isNew) memberDao.getById(member.id)?.toDomain() else null
-      val updatedMember = member.copy(lastActivityAt = now)
-      val savedId = memberDao.upsert(MemberEntity.fromDomain(updatedMember))
-      val effectiveId = if (isNew) savedId else member.id
+    val cloudMembers = mutableListOf<Member>()
+    val cloudInteractions = mutableListOf<MemberInteraction>()
+    val cloudFollowUps = mutableListOf<FollowUp>()
+    val cloudClients = mutableListOf<Client>()
 
-      val label = if (isNew) "Nouveau filleul/prospect" else "Fiche filleul modifiée"
-      logAction(label, "${member.name} (${member.status.label} • ${member.interestType.label})")
+    val effectiveId =
+      database.withTransaction {
+        val now = System.currentTimeMillis()
+        val isNew = member.id == 0L
+        val previous = if (!isNew) memberDao.getById(member.id)?.toDomain() else null
+        val updatedMember = member.copy(lastActivityAt = now)
+        val savedId = memberDao.upsert(MemberEntity.fromDomain(updatedMember))
+        val id = if (isNew) savedId else member.id
+        cloudMembers.add(updatedMember.copy(id = id))
 
-      if (isNew) {
-        val initialSummary =
-          if (member.notes.isNotBlank()) {
-            "Fiche créée (${member.status.label}) : ${member.notes.trim()}"
-          } else {
-            "Contact ajouté avec le statut « ${member.status.label} »."
-          }
-        interactionDao.insert(
-          MemberInteractionEntity(
-            memberId = effectiveId,
-            timestamp = now,
-            channel = InteractionChannel.NOTE.name,
-            summary = initialSummary,
+        val label = if (isNew) "Nouveau filleul/prospect" else "Fiche filleul modifiée"
+        logAction(label, "${member.name} (${member.status.label} • ${member.interestType.label})")
+
+        if (isNew) {
+          val initialSummary =
+            if (member.notes.isNotBlank()) {
+              "Fiche créée (${member.status.label}) : ${member.notes.trim()}"
+            } else {
+              "Contact ajouté avec le statut « ${member.status.label} »."
+            }
+          val interaction =
+            MemberInteraction(
+              memberId = id,
+              timestamp = now,
+              channel = InteractionChannel.NOTE,
+              summary = initialSummary,
+            )
+          val iId = interactionDao.insert(MemberInteractionEntity.fromDomain(interaction))
+          cloudInteractions.add(interaction.copy(id = iId))
+        } else if (previous != null && previous.status != member.status) {
+          val interaction =
+            MemberInteraction(
+              memberId = id,
+              timestamp = now,
+              channel = InteractionChannel.NOTE,
+              summary = "Statut modifié : ${previous.status.label} → ${member.status.label}.",
+            )
+          val iId = interactionDao.insert(MemberInteractionEntity.fromDomain(interaction))
+          cloudInteractions.add(interaction.copy(id = iId))
+        }
+
+        val isProspectStage =
+          member.status == MemberStatus.NOUVEAU ||
+            member.status == MemberStatus.CONTACTE ||
+            member.status == MemberStatus.INTERESSE ||
+            member.status == MemberStatus.EN_DISCUSSION ||
+            member.status == MemberStatus.A_RELANCER
+
+        if (isNew && isProspectStage) {
+          val followUpMsg =
+            when (member.interestType) {
+              InterestType.PRODUITS ->
+                "Bonjour {nom}, suite à notre échange sur les produits Longrich, souhaitez-vous des conseils ou passer commande ?"
+              InterestType.OPPORTUNITE ->
+                "Bonjour {nom}, suite à notre discussion sur l'opportunité Longrich, êtes-vous disponible pour voir comment démarrer ?"
+              InterestType.LES_DEUX ->
+                "Bonjour {nom}, suite à notre échange, faisons le point sur les produits Longrich et les packs d'adhésion adaptés."
+            }
+          val fu =
+            FollowUp(
+              memberId = id,
+              clientName = member.name,
+              whatsappPhone = member.whatsappPhone,
+              dueDate = now + 2 * 86_400_000L,
+              reason = ReminderReason.SUIVI,
+              message = followUpMsg,
+            )
+          val fuId = followUpDao.upsert(FollowUpEntity.fromDomain(fu))
+          cloudFollowUps.add(fu.copy(id = fuId))
+          logAction(
+            "Automatisation : suivi créé",
+            "Tâche de suivi automatique planifiée pour ${member.name} dans 2 jours.",
           )
-        )
-      } else if (previous != null && previous.status != member.status) {
-        interactionDao.insert(
-          MemberInteractionEntity(
-            memberId = effectiveId,
-            timestamp = now,
-            channel = InteractionChannel.NOTE.name,
-            summary = "Statut modifié : ${previous.status.label} → ${member.status.label}.",
-          )
-        )
+        }
+
+        val isConverted =
+          member.status == MemberStatus.CLIENT || member.status == MemberStatus.PARTENAIRE
+        val wasConverted =
+          previous != null &&
+            (previous.status == MemberStatus.CLIENT || previous.status == MemberStatus.PARTENAIRE)
+        if (isConverted && !wasConverted) {
+          val clientEntity =
+            ensureClientRecord(
+              memberId = id,
+              name = member.name,
+              phone = member.whatsappPhone,
+              country = member.country,
+              interestType = member.interestType,
+              notes = member.notes,
+            )
+          cloudClients.add(clientEntity.toDomain())
+        }
+        id
       }
 
-      val isProspectStage =
-        member.status == MemberStatus.NOUVEAU ||
-          member.status == MemberStatus.CONTACTE ||
-          member.status == MemberStatus.INTERESSE ||
-          member.status == MemberStatus.EN_DISCUSSION ||
-          member.status == MemberStatus.A_RELANCER
-
-      // Automation 1: New prospect -> auto-create follow-up task in 2 days
-      if (isNew && isProspectStage) {
-        val followUpMsg =
-          when (member.interestType) {
-            InterestType.PRODUITS ->
-              "Bonjour {nom}, suite à notre échange sur les produits Longrich, souhaitez-vous des conseils ou passer commande ?"
-            InterestType.OPPORTUNITE ->
-              "Bonjour {nom}, suite à notre discussion sur l'opportunité Longrich, êtes-vous disponible pour voir comment démarrer ?"
-            InterestType.LES_DEUX ->
-              "Bonjour {nom}, suite à notre échange, faisons le point sur les produits Longrich et les packs d'adhésion adaptés."
-          }
-        followUpDao.upsert(
-          FollowUpEntity(
-            memberId = effectiveId,
-            clientName = member.name,
-            whatsappPhone = member.whatsappPhone,
-            dueDate = now + 2 * 86_400_000L,
-            reason = ReminderReason.SUIVI.name,
-            message = followUpMsg,
-          )
-        )
-        logAction(
-          "Automatisation : suivi créé",
-          "Tâche de suivi automatique planifiée pour ${member.name} dans 2 jours.",
-        )
-      }
-
-      // Automation 2: Prospect converted to CLIENT or PARTENAIRE -> auto-create Client card if missing
-      val isConverted =
-        member.status == MemberStatus.CLIENT || member.status == MemberStatus.PARTENAIRE
-      val wasConverted =
-        previous != null &&
-          (previous.status == MemberStatus.CLIENT || previous.status == MemberStatus.PARTENAIRE)
-      if (isConverted && !wasConverted) {
-        ensureClientRecord(
-          memberId = effectiveId,
-          name = member.name,
-          phone = member.whatsappPhone,
-          country = member.country,
-          interestType = member.interestType,
-          notes = member.notes,
-        )
-      }
-
-      effectiveId
+    mirrorCloud { gw ->
+      cloudMembers.forEach { gw.upsertMember(it) }
+      cloudInteractions.forEach { gw.upsertInteraction(it) }
+      cloudFollowUps.forEach { gw.upsertFollowUp(it) }
+      cloudClients.forEach { gw.upsertClient(it) }
     }
+    return effectiveId
   }
 
   private suspend fun ensureClientRecord(
@@ -450,13 +433,20 @@ class LocalBusinessRepository(
   }
 
   override suspend fun deleteMember(memberId: Long) {
-    database.withTransaction {
-      val existing = memberDao.getById(memberId)
-      interactionDao.deleteForMember(memberId)
-      memberDao.deleteById(memberId)
-      if (existing != null) {
-        logAction("Filleul supprimé", existing.name)
+    val interactionIdsToDelete =
+      database.withTransaction {
+        val existing = memberDao.getById(memberId)
+        val related = interactionDao.getForMemberOnce(memberId).map { it.id }
+        interactionDao.deleteForMember(memberId)
+        memberDao.deleteById(memberId)
+        if (existing != null) {
+          logAction("Filleul supprimé", existing.name)
+        }
+        related
       }
+    mirrorCloud { gw ->
+      interactionIdsToDelete.forEach { gw.deleteInteraction(it) }
+      gw.deleteMember(memberId)
     }
   }
 
@@ -464,95 +454,145 @@ class LocalBusinessRepository(
     if (keepId == duplicateId) {
       return Result.failure(IllegalArgumentException("Sélectionnez deux fiches distinctes."))
     }
-    return database.withTransaction {
-      val keep =
-        memberDao.getById(keepId)?.toDomain()
-          ?: return@withTransaction Result.failure(IllegalArgumentException("Fiche principale introuvable."))
-      val dup =
-        memberDao.getById(duplicateId)?.toDomain()
-          ?: return@withTransaction Result.failure(IllegalArgumentException("Doublon introuvable."))
+    var updatedMemberToSync: Member? = null
+    val interactionsToSync = mutableListOf<MemberInteraction>()
+    val followUpsToSync = mutableListOf<FollowUp>()
+    val salesToSync = mutableListOf<Sale>()
+    var clientToUpsert: Client? = null
+    var clientToDeleteId: Long? = null
 
-      val mergedNotes =
-        listOf(keep.notes.trim(), dup.notes.trim())
-          .filter { it.isNotBlank() }
-          .distinct()
-          .joinToString("\n")
-      val mergedStatus =
-        when {
-          keep.status == MemberStatus.PARTENAIRE || dup.status == MemberStatus.PARTENAIRE ->
-            MemberStatus.PARTENAIRE
-          keep.status == MemberStatus.CLIENT || dup.status == MemberStatus.CLIENT ->
-            MemberStatus.CLIENT
-          else -> keep.status
-        }
-      val mergedMember =
-        keep.copy(
-          whatsappPhone = keep.whatsappPhone.ifBlank { dup.whatsappPhone },
-          country = keep.country.ifBlank { dup.country },
-          status = mergedStatus,
-          notes = mergedNotes,
-          lastActivityAt = maxOf(keep.lastActivityAt, dup.lastActivityAt, System.currentTimeMillis()),
-        )
-      memberDao.upsert(MemberEntity.fromDomain(mergedMember))
-
-      // Re-link interactions, follow-ups, sales, and client records to the kept member ID
-      interactionDao.reassignMember(oldMemberId = duplicateId, targetMemberId = keepId)
-      interactionDao.insert(
-        MemberInteractionEntity(
-          memberId = keepId,
-          timestamp = System.currentTimeMillis(),
-          channel = InteractionChannel.NOTE.name,
-          summary = "Doublon fusionné : fiche « ${dup.name} » (${dup.whatsappPhone}).",
-        )
-      )
-      followUpDao.getAllOnce().filter { it.memberId == duplicateId }.forEach { f ->
-        followUpDao.upsert(f.copy(memberId = keepId, clientName = mergedMember.name))
-      }
-      saleDao.getAllOnce().filter { it.memberId == duplicateId }.forEach { s ->
-        saleDao.upsert(s.copy(memberId = keepId))
-      }
-      clientDao.getByMemberId(duplicateId)?.let { dupClient ->
-        val keepClient = clientDao.getByMemberId(keepId)
-        if (keepClient != null) {
-          clientDao.upsert(
-            keepClient.copy(
-              totalOrders = keepClient.totalOrders + dupClient.totalOrders,
-              totalSpent = keepClient.totalSpent + dupClient.totalSpent,
+    val result =
+      database.withTransaction {
+        val keep =
+          memberDao.getById(keepId)?.toDomain()
+            ?: return@withTransaction Result.failure(
+              IllegalArgumentException("Fiche principale introuvable.")
             )
+        val dup =
+          memberDao.getById(duplicateId)?.toDomain()
+            ?: return@withTransaction Result.failure(
+              IllegalArgumentException("Doublon introuvable.")
+            )
+
+        val mergedNotes =
+          listOf(keep.notes.trim(), dup.notes.trim())
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("\n")
+        val mergedStatus =
+          when {
+            keep.status == MemberStatus.PARTENAIRE || dup.status == MemberStatus.PARTENAIRE ->
+              MemberStatus.PARTENAIRE
+            keep.status == MemberStatus.CLIENT || dup.status == MemberStatus.CLIENT ->
+              MemberStatus.CLIENT
+            else -> keep.status
+          }
+        val mergedMember =
+          keep.copy(
+            whatsappPhone = keep.whatsappPhone.ifBlank { dup.whatsappPhone },
+            country = keep.country.ifBlank { dup.country },
+            status = mergedStatus,
+            notes = mergedNotes,
+            lastActivityAt = maxOf(keep.lastActivityAt, dup.lastActivityAt, System.currentTimeMillis()),
           )
-          clientDao.deleteById(dupClient.id)
-        } else {
-          clientDao.upsert(dupClient.copy(memberId = keepId))
+        memberDao.upsert(MemberEntity.fromDomain(mergedMember))
+        updatedMemberToSync = mergedMember
+
+        interactionDao.reassignMember(oldMemberId = duplicateId, targetMemberId = keepId)
+        val mergeNote =
+          MemberInteraction(
+            memberId = keepId,
+            timestamp = System.currentTimeMillis(),
+            channel = InteractionChannel.NOTE,
+            summary = "Doublon fusionné : fiche « ${dup.name} » (${dup.whatsappPhone}).",
+          )
+        val noteId = interactionDao.insert(MemberInteractionEntity.fromDomain(mergeNote))
+        interactionsToSync.addAll(interactionDao.getForMemberOnce(keepId).map { it.toDomain() })
+        if (interactionsToSync.none { it.id == noteId }) {
+          interactionsToSync.add(mergeNote.copy(id = noteId))
         }
+
+        followUpDao.getAllOnce().filter { it.memberId == duplicateId }.forEach { f ->
+          val updated = f.copy(memberId = keepId, clientName = mergedMember.name)
+          followUpDao.upsert(updated)
+          followUpsToSync.add(updated.toDomain())
+        }
+        saleDao.getAllOnce().filter { it.memberId == duplicateId }.forEach { s ->
+          val updated = s.copy(memberId = keepId)
+          saleDao.upsert(updated)
+          salesToSync.add(updated.toDomain())
+        }
+        clientDao.getByMemberId(duplicateId)?.let { dupClient ->
+          val keepClient = clientDao.getByMemberId(keepId)
+          if (keepClient != null) {
+            val mergedClient =
+              keepClient.copy(
+                totalOrders = keepClient.totalOrders + dupClient.totalOrders,
+                totalSpent = keepClient.totalSpent + dupClient.totalSpent,
+              )
+            clientDao.upsert(mergedClient)
+            clientDao.deleteById(dupClient.id)
+            clientToUpsert = mergedClient.toDomain()
+            clientToDeleteId = dupClient.id
+          } else {
+            val reassigned = dupClient.copy(memberId = keepId)
+            clientDao.upsert(reassigned)
+            clientToUpsert = reassigned.toDomain()
+          }
+        }
+
+        memberDao.deleteById(duplicateId)
+        logAction("Doublon fusionné", "${dup.name} fusionné dans ${keep.name}.")
+        Result.success(Unit)
       }
 
-      memberDao.deleteById(duplicateId)
-      logAction("Doublon fusionné", "${dup.name} fusionné dans ${keep.name}.")
-      Result.success(Unit)
+    if (result.isSuccess) {
+      mirrorCloud { gw ->
+        updatedMemberToSync?.let { gw.upsertMember(it) }
+        interactionsToSync.forEach { gw.upsertInteraction(it) }
+        followUpsToSync.forEach { gw.upsertFollowUp(it) }
+        salesToSync.forEach { gw.upsertSale(it) }
+        clientToUpsert?.let { gw.upsertClient(it) }
+        clientToDeleteId?.let { gw.deleteClient(it) }
+        gw.deleteMember(duplicateId)
+      }
     }
+    return result
   }
 
   override suspend fun addInteraction(interaction: MemberInteraction): Long {
-    return database.withTransaction {
-      val now = interaction.timestamp
-      val savedId = interactionDao.insert(MemberInteractionEntity.fromDomain(interaction))
-      memberDao.getById(interaction.memberId)?.let { m ->
-        memberDao.upsert(m.copy(lastActivityAt = maxOf(m.lastActivityAt, now)))
+    var updatedMember: Member? = null
+    val savedId =
+      database.withTransaction {
+        val now = interaction.timestamp
+        val id = interactionDao.insert(MemberInteractionEntity.fromDomain(interaction))
+        memberDao.getById(interaction.memberId)?.let { m ->
+          val updated = m.copy(lastActivityAt = maxOf(m.lastActivityAt, now))
+          memberDao.upsert(updated)
+          updatedMember = updated.toDomain()
+        }
+        logAction("Échange enregistré", "${interaction.channel.label} • ${interaction.summary.take(60)}")
+        id
       }
-      logAction("Échange enregistré", "${interaction.channel.label} • ${interaction.summary.take(60)}")
-      savedId
+    mirrorCloud { gw ->
+      gw.upsertInteraction(interaction.copy(id = savedId))
+      updatedMember?.let { gw.upsertMember(it) }
     }
+    return savedId
   }
 
   override suspend fun deleteInteraction(interactionId: Long) {
     interactionDao.deleteById(interactionId)
+    mirrorCloud { it.deleteInteraction(interactionId) }
   }
 
   override suspend fun upsertClient(client: Client): Long {
     val id = clientDao.upsert(ClientEntity.fromDomain(client))
+    val savedId = if (client.id == 0L) id else client.id
     val label = if (client.id == 0L) "Client ajouté" else "Fiche client modifiée"
     logAction(label, client.name)
-    return id
+    mirrorCloud { it.upsertClient(client.copy(id = savedId)) }
+    return savedId
   }
 
   override suspend fun deleteClient(clientId: Long) {
@@ -561,13 +601,16 @@ class LocalBusinessRepository(
     if (existing != null) {
       logAction("Client supprimé", existing.name)
     }
+    mirrorCloud { it.deleteClient(clientId) }
   }
 
   override suspend fun upsertProduct(product: Product): Long {
     val id = productDao.upsert(ProductEntity.fromDomain(product))
+    val savedId = if (product.id == 0L) id else product.id
     val label = if (product.id == 0L) "Produit ajouté" else "Produit modifié"
     logAction(label, product.name)
-    return id
+    mirrorCloud { it.upsertProduct(product.copy(id = savedId)) }
+    return savedId
   }
 
   override suspend fun deleteProduct(productId: Long) {
@@ -576,140 +619,170 @@ class LocalBusinessRepository(
     if (existing != null) {
       logAction("Produit supprimé", existing.name)
     }
+    mirrorCloud { it.deleteProduct(productId) }
   }
 
-  /**
-   * Saves an order/sale. Commissions & cashback are NEVER credited automatically on creation.
-   * Also updates linked member's lastActivityAt for inactivity tracking.
-   */
   override suspend fun saveSale(sale: Sale): Long {
-    return database.withTransaction {
-      val existing = if (sale.id != 0L) saleDao.getById(sale.id)?.toDomain() else null
-      val sanitized =
-        when {
-          existing != null && existing.status == SaleStatus.CONFIRMEE && sale.status == SaleStatus.CONFIRMEE ->
-            sale.copy(
-              creditedCommission = existing.creditedCommission,
-              creditedCashback = existing.creditedCashback,
-            )
-          sale.status == SaleStatus.CONFIRMEE ->
-            sale.copy(
-              status = SaleStatus.EN_ATTENTE,
-              creditedCommission = 0L,
-              creditedCashback = 0L,
-            )
-          else -> sale.copy(creditedCommission = 0L, creditedCashback = 0L)
+    var savedSale: Sale? = null
+    var updatedMember: Member? = null
+    val id =
+      database.withTransaction {
+        val existing = if (sale.id != 0L) saleDao.getById(sale.id)?.toDomain() else null
+        val sanitized =
+          when {
+            existing != null && existing.status == SaleStatus.CONFIRMEE && sale.status == SaleStatus.CONFIRMEE ->
+              sale.copy(
+                creditedCommission = existing.creditedCommission,
+                creditedCashback = existing.creditedCashback,
+              )
+            sale.status == SaleStatus.CONFIRMEE ->
+              sale.copy(
+                status = SaleStatus.EN_ATTENTE,
+                creditedCommission = 0L,
+                creditedCashback = 0L,
+              )
+            else -> sale.copy(creditedCommission = 0L, creditedCashback = 0L)
+          }
+        val rowId = saleDao.upsert(SaleEntity.fromDomain(sanitized))
+        val effectiveId = if (sale.id == 0L) rowId else sale.id
+        savedSale = sanitized.copy(id = effectiveId)
+        if (sanitized.memberId != null) {
+          memberDao.getById(sanitized.memberId)?.let { m ->
+            val updated = m.copy(lastActivityAt = System.currentTimeMillis())
+            memberDao.upsert(updated)
+            updatedMember = updated.toDomain()
+          }
         }
-      val id = saleDao.upsert(SaleEntity.fromDomain(sanitized))
-      if (sanitized.memberId != null) {
-        memberDao.getById(sanitized.memberId)?.let { m ->
-          memberDao.upsert(m.copy(lastActivityAt = System.currentTimeMillis()))
-        }
+        val actionTitle = if (sale.id == 0L) "Commande enregistrée" else "Commande modifiée"
+        logAction(actionTitle, "${sanitized.clientName} • ${sanitized.productName}")
+        effectiveId
       }
-      val actionTitle = if (sale.id == 0L) "Commande enregistrée" else "Commande modifiée"
-      logAction(actionTitle, "${sanitized.clientName} • ${sanitized.productName}")
-      id
+    mirrorCloud { gw ->
+      savedSale?.let { gw.upsertSale(it) }
+      updatedMember?.let { gw.upsertMember(it) }
     }
+    return id
   }
 
   override suspend fun confirmSale(saleId: Long): Result<Sale> {
-    return database.withTransaction {
-      val currentEntity =
-        saleDao.getById(saleId)
-          ?: return@withTransaction Result.failure(IllegalArgumentException("Vente introuvable"))
-      val current = currentEntity.toDomain()
-      if (current.status == SaleStatus.CONFIRMEE) {
-        return@withTransaction Result.success(current)
-      }
-      val currentSettings = settings.first()
-      val (commission, cashback) =
-        BusinessCalculations.computeConfirmationCredits(current, currentSettings)
-      val confirmed =
-        current.copy(
-          status = SaleStatus.CONFIRMEE,
-          creditedCommission = commission,
-          creditedCashback = cashback,
-        )
-      saleDao.upsert(SaleEntity.fromDomain(confirmed))
+    var updatedClient: Client? = null
+    var updatedMember: Member? = null
+    val result =
+      database.withTransaction {
+        val currentEntity =
+          saleDao.getById(saleId)
+            ?: return@withTransaction Result.failure(IllegalArgumentException("Vente introuvable"))
+        val current = currentEntity.toDomain()
+        if (current.status == SaleStatus.CONFIRMEE) {
+          return@withTransaction Result.success(current)
+        }
+        val currentSettings = settings.first()
+        val (commission, cashback) =
+          BusinessCalculations.computeConfirmationCredits(current, currentSettings)
+        val confirmed =
+          current.copy(
+            status = SaleStatus.CONFIRMEE,
+            creditedCommission = commission,
+            creditedCashback = cashback,
+          )
+        saleDao.upsert(SaleEntity.fromDomain(confirmed))
 
-      // Automation 2: Confirming an order ensures Client card exists and updates order totals
-      val linkedMember = current.memberId?.let { memberDao.getById(it)?.toDomain() }
-      val clientRecord =
-        ensureClientRecord(
-          memberId = current.memberId,
-          name = current.clientName,
-          phone = linkedMember?.whatsappPhone ?: "",
-          country = linkedMember?.country ?: "",
-          interestType = linkedMember?.interestType ?: InterestType.PRODUITS,
-          notes = "",
-        )
-      clientDao.upsert(
-        clientRecord.copy(
-          totalOrders = clientRecord.totalOrders + 1,
-          totalSpent = clientRecord.totalSpent + BusinessCalculations.saleTotalAmount(confirmed),
-        )
-      )
+        val linkedMember = current.memberId?.let { memberDao.getById(it)?.toDomain() }
+        val clientRecord =
+          ensureClientRecord(
+            memberId = current.memberId,
+            name = current.clientName,
+            phone = linkedMember?.whatsappPhone ?: "",
+            country = linkedMember?.country ?: "",
+            interestType = linkedMember?.interestType ?: InterestType.PRODUITS,
+            notes = "",
+          )
+        val nextClient =
+          clientRecord.copy(
+            totalOrders = clientRecord.totalOrders + 1,
+            totalSpent = clientRecord.totalSpent + BusinessCalculations.saleTotalAmount(confirmed),
+          )
+        clientDao.upsert(nextClient)
+        updatedClient = nextClient.toDomain()
 
-      // If linked member wasn't yet CLIENT or PARTENAIRE, promote to CLIENT
-      if (linkedMember != null &&
-        linkedMember.status != MemberStatus.CLIENT &&
-        linkedMember.status != MemberStatus.PARTENAIRE
-      ) {
-        memberDao.upsert(
-          MemberEntity.fromDomain(
+        if (linkedMember != null &&
+          linkedMember.status != MemberStatus.CLIENT &&
+          linkedMember.status != MemberStatus.PARTENAIRE
+        ) {
+          val promoted =
             linkedMember.copy(
               status = MemberStatus.CLIENT,
               lastActivityAt = System.currentTimeMillis(),
             )
-          )
-        )
-      }
+          memberDao.upsert(MemberEntity.fromDomain(promoted))
+          updatedMember = promoted
+        }
 
-      logAction(
-        "Vente confirmée",
-        "${confirmed.clientName} (${confirmed.productName}) • Comm: ${Formatters.formatCurrency(commission, currentSettings.currencySymbol)}, Cashback: ${Formatters.formatCurrency(cashback, currentSettings.currencySymbol)}",
-      )
-      Result.success(confirmed)
+        logAction(
+          "Vente confirmée",
+          "${confirmed.clientName} (${confirmed.productName}) • Comm: ${Formatters.formatCurrency(commission, currentSettings.currencySymbol)}, Cashback: ${Formatters.formatCurrency(cashback, currentSettings.currencySymbol)}",
+        )
+        Result.success(confirmed)
+      }
+    result.getOrNull()?.let { confirmed ->
+      mirrorCloud { gw ->
+        gw.upsertSale(confirmed)
+        updatedClient?.let { gw.upsertClient(it) }
+        updatedMember?.let { gw.upsertMember(it) }
+      }
     }
+    return result
   }
 
   override suspend fun markSaleDelivered(saleId: Long): Result<Sale> {
-    return database.withTransaction {
-      val currentEntity =
-        saleDao.getById(saleId)
-          ?: return@withTransaction Result.failure(IllegalArgumentException("Commande introuvable"))
-      val current = currentEntity.toDomain()
-      val now = System.currentTimeMillis()
-      val updated =
-        current.copy(
-          deliveryStatus = DeliveryStatus.LIVREE,
-          deliveredAt = now,
+    val result =
+      database.withTransaction {
+        val currentEntity =
+          saleDao.getById(saleId)
+            ?: return@withTransaction Result.failure(
+              IllegalArgumentException("Commande introuvable")
+            )
+        val current = currentEntity.toDomain()
+        val now = System.currentTimeMillis()
+        val updated =
+          current.copy(
+            deliveryStatus = DeliveryStatus.LIVREE,
+            deliveredAt = now,
+          )
+        saleDao.upsert(SaleEntity.fromDomain(updated))
+        logAction(
+          "Automatisation : commande livrée",
+          "${updated.clientName} • ${updated.productName} marquée comme livrée.",
         )
-      saleDao.upsert(SaleEntity.fromDomain(updated))
-      logAction(
-        "Automatisation : commande livrée",
-        "${updated.clientName} • ${updated.productName} marquée comme livrée.",
-      )
-      Result.success(updated)
+        Result.success(updated)
+      }
+    result.getOrNull()?.let { updated ->
+      mirrorCloud { it.upsertSale(updated) }
     }
+    return result
   }
 
   override suspend fun cancelSale(saleId: Long): Result<Sale> {
-    return database.withTransaction {
-      val currentEntity =
-        saleDao.getById(saleId)
-          ?: return@withTransaction Result.failure(IllegalArgumentException("Vente introuvable"))
-      val current = currentEntity.toDomain()
-      val cancelled =
-        current.copy(
-          status = SaleStatus.ANNULEE,
-          creditedCommission = 0L,
-          creditedCashback = 0L,
-        )
-      saleDao.upsert(SaleEntity.fromDomain(cancelled))
-      logAction("Vente annulée", "${cancelled.clientName} • ${cancelled.productName}")
-      Result.success(cancelled)
+    val result =
+      database.withTransaction {
+        val currentEntity =
+          saleDao.getById(saleId)
+            ?: return@withTransaction Result.failure(IllegalArgumentException("Vente introuvable"))
+        val current = currentEntity.toDomain()
+        val cancelled =
+          current.copy(
+            status = SaleStatus.ANNULEE,
+            creditedCommission = 0L,
+            creditedCashback = 0L,
+          )
+        saleDao.upsert(SaleEntity.fromDomain(cancelled))
+        logAction("Vente annulée", "${cancelled.clientName} • ${cancelled.productName}")
+        Result.success(cancelled)
+      }
+    result.getOrNull()?.let { cancelled ->
+      mirrorCloud { it.upsertSale(cancelled) }
     }
+    return result
   }
 
   override suspend fun deleteSale(saleId: Long) {
@@ -718,6 +791,7 @@ class LocalBusinessRepository(
     if (existing != null) {
       logAction("Vente supprimée", "${existing.clientName} • ${existing.productName}")
     }
+    mirrorCloud { it.deleteSale(saleId) }
   }
 
   override suspend fun requestWithdrawal(amount: Long, note: String): Result<Withdrawal> {
@@ -753,39 +827,59 @@ class LocalBusinessRepository(
       "Retrait enregistré",
       "${Formatters.formatCurrency(amount, currentSettings.currencySymbol)} ${if (note.isNotBlank()) "($note)" else ""}".trim(),
     )
+    mirrorCloud { it.createWithdrawal(saved) }
     return Result.success(saved)
   }
 
   override suspend fun upsertFollowUp(followUp: FollowUp): Long {
     val id = followUpDao.upsert(FollowUpEntity.fromDomain(followUp))
+    val savedId = if (followUp.id == 0L) id else followUp.id
+    var updatedMember: Member? = null
     if (followUp.memberId != null) {
       memberDao.getById(followUp.memberId)?.let { m ->
-        memberDao.upsert(m.copy(lastActivityAt = System.currentTimeMillis()))
+        val updated = m.copy(lastActivityAt = System.currentTimeMillis())
+        memberDao.upsert(updated)
+        updatedMember = updated.toDomain()
       }
     }
     val label = if (followUp.id == 0L) "Relance planifiée" else "Relance modifiée"
     logAction(label, "${followUp.clientName} (${followUp.reason.label})")
-    return id
+    mirrorCloud { gw ->
+      gw.upsertFollowUp(followUp.copy(id = savedId))
+      updatedMember?.let { gw.upsertMember(it) }
+    }
+    return savedId
   }
 
   override suspend fun markFollowUpDone(followUpId: Long) {
     val current = followUpDao.getAllOnce().find { it.id == followUpId } ?: return
     val now = System.currentTimeMillis()
-    followUpDao.upsert(current.copy(isDone = true, completedAt = now))
+    val updatedFollowUp = current.copy(isDone = true, completedAt = now)
+    followUpDao.upsert(updatedFollowUp)
+    var updatedMember: Member? = null
+    var savedInteraction: MemberInteraction? = null
     if (current.memberId != null) {
       memberDao.getById(current.memberId)?.let { m ->
-        memberDao.upsert(m.copy(lastActivityAt = now))
+        val updated = m.copy(lastActivityAt = now)
+        memberDao.upsert(updated)
+        updatedMember = updated.toDomain()
       }
-      interactionDao.insert(
-        MemberInteractionEntity(
+      val interaction =
+        MemberInteraction(
           memberId = current.memberId,
           timestamp = now,
-          channel = InteractionChannel.WHATSAPP.name,
+          channel = InteractionChannel.WHATSAPP,
           summary = "Relance effectuée : ${current.message.take(120)}",
         )
-      )
+      val iId = interactionDao.insert(MemberInteractionEntity.fromDomain(interaction))
+      savedInteraction = interaction.copy(id = iId)
     }
     logAction("Relance effectuée", current.clientName)
+    mirrorCloud { gw ->
+      gw.upsertFollowUp(updatedFollowUp.toDomain())
+      updatedMember?.let { gw.upsertMember(it) }
+      savedInteraction?.let { gw.upsertInteraction(it) }
+    }
   }
 
   override suspend fun deleteFollowUp(followUpId: Long) {
@@ -794,11 +888,10 @@ class LocalBusinessRepository(
     if (current != null) {
       logAction("Relance supprimée", current.clientName)
     }
+    mirrorCloud { it.deleteFollowUp(followUpId) }
   }
 
   override suspend fun exportBackupJson(): String {
-    val users = preferencesStore.getUsersOnce()
-    val active = preferencesStore.getActiveUserOnce()
     val snapshot =
       BackupSnapshot(
         schemaVersion = 4,
@@ -816,8 +909,6 @@ class LocalBusinessRepository(
         withdrawals = withdrawalDao.getAllOnce().map { it.toDomain() },
         followUps = followUpDao.getAllOnce().map { it.toDomain() },
         activityLogs = activityLogDao.getAllOnce().map { it.toDomain() },
-        users = users,
-        activeUserId = active?.id,
       )
     logAction("Sauvegarde JSON exportée", "${snapshot.members.size} filleuls, ${snapshot.sales.size} ventes")
     return json.encodeToString(snapshot)
@@ -845,7 +936,6 @@ class LocalBusinessRepository(
         followUpDao.insertAll(snapshot.followUps.map { FollowUpEntity.fromDomain(it) })
         activityLogDao.insertAll(snapshot.activityLogs.map { ActivityLogEntity.fromDomain(it) })
       }
-      preferencesStore.mergeUsersFromBackup(snapshot.users, snapshot.activeUserId)
       preferencesStore.saveSettings(snapshot.settings)
       preferencesStore.saveCountries(snapshot.countries)
       preferencesStore.savePacks(snapshot.packs)
@@ -855,6 +945,24 @@ class LocalBusinessRepository(
         "Sauvegarde JSON restaurée",
         "${snapshot.members.size} filleuls et ${snapshot.sales.size} ventes importés.",
       )
+      mirrorCloud { gw ->
+        gw.clearAllUserSubcollections()
+        gw.pushFullWorkspace(
+          settings = snapshot.settings,
+          countries = snapshot.countries,
+          categories = snapshot.categories,
+          packs = snapshot.packs,
+          templates = snapshot.templates,
+          members = snapshot.members,
+          clients = snapshot.clients,
+          interactions = snapshot.interactions,
+          products = snapshot.products,
+          sales = snapshot.sales,
+          withdrawals = snapshot.withdrawals,
+          followUps = snapshot.followUps,
+          activityLogs = snapshot.activityLogs,
+        )
+      }
     }
   }
 
@@ -868,75 +976,96 @@ class LocalBusinessRepository(
     rawCsv: String,
     skipDuplicates: Boolean,
   ): Result<CsvImportResult> {
-    return runCatching {
-      val currentSettings = settings.first()
-      val availableCountries = countries.first()
-      val availablePacks = packs.first()
-      val defaultCountry =
-        currentSettings.userCountry.ifBlank { availableCountries.firstOrNull() ?: "Côte d'Ivoire" }
-      val defaultPack = availablePacks.firstOrNull()?.name ?: "Étudiant"
+    val importedMembersForCloud = mutableListOf<Member>()
+    val createdClientsForCloud = mutableListOf<Client>()
+    var countriesUpdated = false
 
-      val parsed =
-        BusinessCalculations.parseMembersCsv(
-          rawCsv = rawCsv,
-          defaultCountry = defaultCountry,
-          defaultPack = defaultPack,
-        )
-      if (parsed.parsedMembers.isEmpty() && parsed.invalidRowsCount == 0) {
-        throw IllegalArgumentException("Le fichier CSV ne contient aucun contact exploitable.")
-      }
+    val result =
+      runCatching {
+        val currentSettings = settings.first()
+        val availableCountries = countries.first()
+        val availablePacks = packs.first()
+        val defaultCountry =
+          currentSettings.userCountry.ifBlank { availableCountries.firstOrNull() ?: "Côte d'Ivoire" }
+        val defaultPack = availablePacks.firstOrNull()?.name ?: "Étudiant"
 
-      database.withTransaction {
-        val existingList = memberDao.getAllOnce().map { it.toDomain() }.toMutableList()
-        val updatedCountries = availableCountries.toMutableList()
-        var importedCount = 0
-        var skippedDuplicatesCount = 0
+        val parsed =
+          BusinessCalculations.parseMembersCsv(
+            rawCsv = rawCsv,
+            defaultCountry = defaultCountry,
+            defaultPack = defaultPack,
+          )
+        if (parsed.parsedMembers.isEmpty() && parsed.invalidRowsCount == 0) {
+          throw IllegalArgumentException("Le fichier CSV ne contient aucun contact exploitable.")
+        }
 
-        parsed.parsedMembers.forEach { candidate ->
-          val isDup = existingList.any { BusinessCalculations.isPotentialDuplicate(candidate, it) }
-          if (skipDuplicates && isDup) {
-            skippedDuplicatesCount++
-          } else {
-            val savedId = memberDao.upsert(MemberEntity.fromDomain(candidate))
-            val saved = candidate.copy(id = savedId)
-            existingList.add(saved)
-            importedCount++
+        database.withTransaction {
+          val existingList = memberDao.getAllOnce().map { it.toDomain() }.toMutableList()
+          val updatedCountries = availableCountries.toMutableList()
+          var importedCount = 0
+          var skippedDuplicatesCount = 0
 
-            if (candidate.country.isNotBlank() &&
-              updatedCountries.none { it.equals(candidate.country, ignoreCase = true) }
-            ) {
-              updatedCountries.add(candidate.country)
-            }
+          parsed.parsedMembers.forEach { candidate ->
+            val isDup = existingList.any { BusinessCalculations.isPotentialDuplicate(candidate, it) }
+            if (skipDuplicates && isDup) {
+              skippedDuplicatesCount++
+            } else {
+              val savedId = memberDao.upsert(MemberEntity.fromDomain(candidate))
+              val saved = candidate.copy(id = savedId)
+              existingList.add(saved)
+              importedMembersForCloud.add(saved)
+              importedCount++
 
-            if (candidate.status == MemberStatus.CLIENT || candidate.status == MemberStatus.PARTENAIRE) {
-              ensureClientRecord(
-                memberId = savedId,
-                name = candidate.name,
-                phone = candidate.whatsappPhone,
-                country = candidate.country,
-                interestType = candidate.interestType,
-                notes = candidate.notes,
-              )
+              if (candidate.country.isNotBlank() &&
+                updatedCountries.none { it.equals(candidate.country, ignoreCase = true) }
+              ) {
+                updatedCountries.add(candidate.country)
+              }
+
+              if (candidate.status == MemberStatus.CLIENT || candidate.status == MemberStatus.PARTENAIRE) {
+                val c =
+                  ensureClientRecord(
+                    memberId = savedId,
+                    name = candidate.name,
+                    phone = candidate.whatsappPhone,
+                    country = candidate.country,
+                    interestType = candidate.interestType,
+                    notes = candidate.notes,
+                  )
+                createdClientsForCloud.add(c.toDomain())
+              }
             }
           }
+
+          if (updatedCountries.size > availableCountries.size) {
+            preferencesStore.saveCountries(updatedCountries)
+            countriesUpdated = true
+          }
+
+          logAction(
+            "Import CSV contacts",
+            "$importedCount importé(s), $skippedDuplicatesCount doublon(s) ignoré(s), ${parsed.invalidRowsCount} ligne(s) invalide(s).",
+          )
+
+          CsvImportResult(
+            importedCount = importedCount,
+            skippedDuplicatesCount = skippedDuplicatesCount,
+            invalidRowsCount = parsed.invalidRowsCount,
+          )
         }
+      }
 
-        if (updatedCountries.size > availableCountries.size) {
-          preferencesStore.saveCountries(updatedCountries)
-        }
-
-        logAction(
-          "Import CSV contacts",
-          "$importedCount importé(s), $skippedDuplicatesCount doublon(s) ignoré(s), ${parsed.invalidRowsCount} ligne(s) invalide(s).",
-        )
-
-        CsvImportResult(
-          importedCount = importedCount,
-          skippedDuplicatesCount = skippedDuplicatesCount,
-          invalidRowsCount = parsed.invalidRowsCount,
-        )
+    if (result.isSuccess) {
+      val s = settings.first()
+      val c = countries.first()
+      val cat = categories.first()
+      mirrorCloud { gw ->
+        if (countriesUpdated) gw.saveWorkspaceConfig(s, c, cat)
+        importedMembersForCloud.forEach { gw.upsertMember(it) }
+        createdClientsForCloud.forEach { gw.upsertClient(it) }
       }
     }
+    return result
   }
 
   override suspend fun exportSalesCsv(): String {
@@ -953,17 +1082,9 @@ class LocalBusinessRepository(
   }
 
   override suspend fun resetAllData() {
-    database.withTransaction {
-      memberDao.deleteAll()
-      clientDao.deleteAll()
-      interactionDao.deleteAll()
-      productDao.deleteAll()
-      saleDao.deleteAll()
-      withdrawalDao.deleteAll()
-      followUpDao.deleteAll()
-      activityLogDao.deleteAll()
-    }
+    clearAllRoomTables()
     preferencesStore.resetPreferencesKeepingPassword()
     logAction("Remise à zéro", "Toutes les données métier ont été effacées.")
+    mirrorCloud { it.clearAllUserSubcollections() }
   }
 }

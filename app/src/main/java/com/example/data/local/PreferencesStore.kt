@@ -40,12 +40,22 @@ class PreferencesStore(private val context: Context) {
     val ACTIVE_USER_ID = stringPreferencesKey("active_user_id")
     val IS_SESSION_CONNECTED = booleanPreferencesKey("is_session_connected")
 
+    val SYNCED_OWNER_UID = stringPreferencesKey("synced_owner_uid")
+    val IS_PIN_LOCKED = booleanPreferencesKey("is_pin_locked")
+    val PIN_LOCKS_JSON = stringPreferencesKey("pin_locks_json")
+
     val SETTINGS_JSON = stringPreferencesKey("settings_json")
     val COUNTRIES_JSON = stringPreferencesKey("countries_json")
     val PACKS_JSON = stringPreferencesKey("packs_json")
     val CATEGORIES_JSON = stringPreferencesKey("categories_json")
     val TEMPLATES_JSON = stringPreferencesKey("templates_json")
   }
+
+  @kotlinx.serialization.Serializable
+  private data class PinLockEntry(
+    val hash: String,
+    val salt: String,
+  )
 
   private fun decodeSettings(prefs: Preferences): AppSettings =
     prefs[Keys.SETTINGS_JSON]?.let { raw ->
@@ -307,6 +317,76 @@ class PreferencesStore(private val context: Context) {
     }
   }
 
+  val isPinLockedFlow: Flow<Boolean> =
+    context.dataStore.data.map { prefs -> prefs[Keys.IS_PIN_LOCKED] ?: false }
+
+  fun hasPinForUidFlow(uid: String): Flow<Boolean> =
+    context.dataStore.data.map { prefs ->
+      if (uid.isBlank()) return@map false
+      val map = readPinLocksInternal(prefs)
+      val entry = map[uid]
+      entry != null && entry.hash.isNotBlank() && entry.salt.isNotBlank()
+    }
+
+  private fun readPinLocksInternal(prefs: Preferences): Map<String, PinLockEntry> =
+    prefs[Keys.PIN_LOCKS_JSON]?.let { raw ->
+      runCatching { json.decodeFromString<Map<String, PinLockEntry>>(raw) }.getOrNull()
+    } ?: emptyMap()
+
+  suspend fun getSyncedOwnerUidOnce(): String? =
+    context.dataStore.data.first()[Keys.SYNCED_OWNER_UID]?.takeIf { it.isNotBlank() }
+
+  suspend fun setSyncedOwnerUid(uid: String?) {
+    context.dataStore.edit { prefs ->
+      if (uid.isNullOrBlank()) prefs.remove(Keys.SYNCED_OWNER_UID)
+      else prefs[Keys.SYNCED_OWNER_UID] = uid
+    }
+  }
+
+  suspend fun setAppLocked(locked: Boolean) {
+    context.dataStore.edit { prefs -> prefs[Keys.IS_PIN_LOCKED] = locked }
+  }
+
+  suspend fun savePinForUid(uid: String, hash: String, salt: String) {
+    if (uid.isBlank()) return
+    context.dataStore.edit { prefs ->
+      val updated = readPinLocksInternal(prefs).toMutableMap()
+      updated[uid] = PinLockEntry(hash = hash, salt = salt)
+      prefs[Keys.PIN_LOCKS_JSON] = json.encodeToString(updated)
+    }
+  }
+
+  suspend fun getPinForUidOnce(uid: String): Pair<String, String>? {
+    if (uid.isBlank()) return null
+    val prefs = context.dataStore.data.first()
+    val entry = readPinLocksInternal(prefs)[uid] ?: return null
+    return entry.hash to entry.salt
+  }
+
+  suspend fun clearPinForUid(uid: String) {
+    if (uid.isBlank()) return
+    context.dataStore.edit { prefs ->
+      val updated = readPinLocksInternal(prefs).toMutableMap()
+      updated.remove(uid)
+      prefs[Keys.PIN_LOCKS_JSON] = json.encodeToString(updated)
+      prefs[Keys.IS_PIN_LOCKED] = false
+    }
+  }
+
+  suspend fun ensureCountryIncluded(country: String) {
+    val clean = country.trim()
+    if (clean.isBlank()) return
+    context.dataStore.edit { prefs ->
+      val existing =
+        prefs[Keys.COUNTRIES_JSON]?.let { raw ->
+          runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
+        } ?: defaultCountries()
+      if (existing.none { it.equals(clean, ignoreCase = true) }) {
+        prefs[Keys.COUNTRIES_JSON] = json.encodeToString(listOf(clean) + existing)
+      }
+    }
+  }
+
   suspend fun saveSettings(settings: AppSettings) {
     context.dataStore.edit { prefs -> prefs[Keys.SETTINGS_JSON] = json.encodeToString(settings) }
   }
@@ -329,43 +409,41 @@ class PreferencesStore(private val context: Context) {
     context.dataStore.edit { prefs -> prefs[Keys.TEMPLATES_JSON] = json.encodeToString(templates) }
   }
 
+  suspend fun resetPreferencesForAccountSwitch(newUid: String?) {
+    context.dataStore.edit { prefs ->
+      val pinLocks = prefs[Keys.PIN_LOCKS_JSON]
+      prefs.clear()
+      if (!pinLocks.isNullOrBlank()) {
+        prefs[Keys.PIN_LOCKS_JSON] = pinLocks
+      }
+      if (!newUid.isNullOrBlank()) {
+        prefs[Keys.SYNCED_OWNER_UID] = newUid
+      }
+      prefs[Keys.IS_PIN_LOCKED] = false
+    }
+  }
+
   suspend fun resetPreferencesKeepingPassword() {
     context.dataStore.edit { prefs ->
-      val users = readUsersInternal(prefs)
-      val active = readActiveUserInternal(prefs, users)
-      val connected = readSessionConnectedInternal(prefs, users, active)
-      val hash = prefs[Keys.PASSWORD_HASH]
-      val salt = prefs[Keys.PASSWORD_SALT]
-      val pinHash = prefs[Keys.PIN_HASH]
-      val pinSalt = prefs[Keys.PIN_SALT]
-      val firstName = prefs[Keys.FIRST_NAME]
-      val lastName = prefs[Keys.LAST_NAME]
-      val userCountry = prefs[Keys.USER_COUNTRY]
+      val pinLocks = prefs[Keys.PIN_LOCKS_JSON]
+      val ownerUid = prefs[Keys.SYNCED_OWNER_UID]
+      val currentSettings = decodeSettings(prefs)
 
       prefs.clear()
 
-      if (users.isNotEmpty()) {
-        prefs[Keys.USERS_JSON] = json.encodeToString(users)
+      if (!pinLocks.isNullOrBlank()) {
+        prefs[Keys.PIN_LOCKS_JSON] = pinLocks
       }
-      if (active != null) {
-        prefs[Keys.ACTIVE_USER_ID] = active.id
-        prefs[Keys.IS_SESSION_CONNECTED] = connected
-        prefs[Keys.SETTINGS_JSON] =
-          json.encodeToString(
-            AppSettings(displayName = active.fullName, userCountry = active.country)
+      if (!ownerUid.isNullOrBlank()) {
+        prefs[Keys.SYNCED_OWNER_UID] = ownerUid
+      }
+      prefs[Keys.SETTINGS_JSON] =
+        json.encodeToString(
+          AppSettings(
+            displayName = currentSettings.displayName,
+            userCountry = currentSettings.userCountry,
           )
-      }
-      if (!hash.isNullOrBlank() && !salt.isNullOrBlank()) {
-        prefs[Keys.PASSWORD_HASH] = hash
-        prefs[Keys.PASSWORD_SALT] = salt
-      }
-      if (!pinHash.isNullOrBlank() && !pinSalt.isNullOrBlank()) {
-        prefs[Keys.PIN_HASH] = pinHash
-        prefs[Keys.PIN_SALT] = pinSalt
-      }
-      if (!firstName.isNullOrBlank()) prefs[Keys.FIRST_NAME] = firstName
-      if (!lastName.isNullOrBlank()) prefs[Keys.LAST_NAME] = lastName
-      if (!userCountry.isNullOrBlank()) prefs[Keys.USER_COUNTRY] = userCountry
+        )
     }
   }
 

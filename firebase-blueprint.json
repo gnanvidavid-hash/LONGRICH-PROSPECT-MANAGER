@@ -1,0 +1,275 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with server-enforced RBAC role and account activation status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Authentication UID." },
+        "displayName": { "type": "string", "description": "Display name shown in dashboard and reports." },
+        "firstName": { "type": "string", "description": "User first name." },
+        "lastName": { "type": "string", "description": "User last name." },
+        "email": { "type": "string", "description": "Verified account email address." },
+        "country": { "type": "string", "description": "User country entered during onboarding." },
+        "role": { "type": "string", "enum": ["user", "admin"], "description": "RBAC role enforced by Firestore rules." },
+        "active": { "type": "boolean", "description": "Account activation flag managed by admins." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["uid", "displayName", "firstName", "lastName", "email", "country", "role", "active", "createdAt", "updatedAt"]
+    },
+    "WorkspaceConfig": {
+      "title": "WorkspaceConfig",
+      "description": "User workspace preferences, rates, goals, countries, and product categories.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "userCountry": { "type": "string" },
+        "currencySymbol": { "type": "string" },
+        "commissionRate": { "type": "number" },
+        "cashbackRate": { "type": "number" },
+        "priceCoefficient": { "type": "number" },
+        "withdrawalThreshold": { "type": "integer" },
+        "monthlySalesGoal": { "type": "integer" },
+        "monthlyRecruitsGoal": { "type": "integer" },
+        "themeMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"] },
+        "countries": { "type": "array" },
+        "categories": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "userCountry", "currencySymbol", "commissionRate", "cashbackRate", "priceCoefficient", "withdrawalThreshold", "monthlySalesGoal", "monthlyRecruitsGoal", "themeMode", "countries", "categories", "createdAt", "updatedAt"]
+    },
+    "MembershipPack": {
+      "title": "MembershipPack",
+      "description": "Configured Longrich membership pack.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "amount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "amount", "createdAt", "updatedAt"]
+    },
+    "MessageTemplate": {
+      "title": "MessageTemplate",
+      "description": "WhatsApp follow-up message template.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "reason": { "type": "string", "enum": ["RELANCE_PAIEMENT", "NOUVELLE_COMMANDE", "SUIVI", "ANNIVERSAIRE"] },
+        "body": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "reason", "body", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Prospect or partner (filleul) record owned by a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "localId": { "type": "integer" },
+        "name": { "type": "string" },
+        "whatsappPhone": { "type": "string" },
+        "country": { "type": "string" },
+        "status": { "type": "string", "enum": ["NOUVEAU", "CONTACTE", "INTERESSE", "EN_DISCUSSION", "CLIENT", "PARTENAIRE", "NON_INTERESSE", "A_RELANCER"] },
+        "packLevel": { "type": "string" },
+        "registrationDate": { "type": "integer" },
+        "sponsorId": { "type": "integer" },
+        "notes": { "type": "string" },
+        "interestType": { "type": "string", "enum": ["PRODUITS", "OPPORTUNITE", "LES_DEUX"] },
+        "lastActivityAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "localId", "name", "whatsappPhone", "country", "status", "packLevel", "registrationDate", "notes", "interestType", "lastActivityAt", "createdAt", "updatedAt"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Converted client record created automatically or manually.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "localId": { "type": "integer" },
+        "memberId": { "type": "integer" },
+        "name": { "type": "string" },
+        "whatsappPhone": { "type": "string" },
+        "country": { "type": "string" },
+        "interestType": { "type": "string", "enum": ["PRODUITS", "OPPORTUNITE", "LES_DEUX"] },
+        "clientCreatedAt": { "type": "integer" },
+        "totalOrders": { "type": "integer" },
+        "totalSpent": { "type": "integer" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "localId", "name", "whatsappPhone", "country", "interestType", "clientCreatedAt", "totalOrders", "totalSpent", "notes", "createdAt", "updatedAt"]
+    },
+    "MemberInteraction": {
+      "title": "MemberInteraction",
+      "description": "Logged communication or exchange with a prospect or member.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "localId": { "type": "integer" },
+        "memberId": { "type": "integer" },
+        "timestamp": { "type": "integer" },
+        "channel": { "type": "string", "enum": ["WHATSAPP", "APPEL", "FACEBOOK", "TIKTOK", "RENCONTRE", "NOTE"] },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "localId", "memberId", "timestamp", "channel", "summary", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Validated Longrich product catalog entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "localId": { "type": "integer" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "partnerPrice": { "type": "integer" },
+        "sellingPrice": { "type": "integer" },
+        "photoUri": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "localId", "name", "category", "partnerPrice", "sellingPrice", "createdAt", "updatedAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Customer order and commission/delivery record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "localId": { "type": "integer" },
+        "memberId": { "type": "integer" },
+        "clientName": { "type": "string" },
+        "productId": { "type": "integer" },
+        "productName": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "partnerUnitPrice": { "type": "integer" },
+        "sellingUnitPrice": { "type": "integer" },
+        "saleDate": { "type": "integer" },
+        "status": { "type": "string", "enum": ["EN_ATTENTE", "CONFIRMEE", "ANNULEE"] },
+        "creditedCommission": { "type": "integer" },
+        "creditedCashback": { "type": "integer" },
+        "deliveryStatus": { "type": "string", "enum": ["EN_PREPARATION", "EN_COURS", "LIVREE"] },
+        "deliveredAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "localId", "clientName", "productName", "quantity", "partnerUnitPrice", "sellingUnitPrice", "saleDate", "status", "creditedCommission", "creditedCashback", "deliveryStatus", "createdAt", "updatedAt"]
+    },
+    "Withdrawal": {
+      "title": "Withdrawal",
+      "description": "Wallet withdrawal request.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "localId": { "type": "integer" },
+        "amount": { "type": "integer" },
+        "requestDate": { "type": "integer" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "localId", "amount", "requestDate", "note", "createdAt", "updatedAt"]
+    },
+    "FollowUp": {
+      "title": "FollowUp",
+      "description": "Scheduled follow-up reminder.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "localId": { "type": "integer" },
+        "memberId": { "type": "integer" },
+        "clientName": { "type": "string" },
+        "whatsappPhone": { "type": "string" },
+        "dueDate": { "type": "integer" },
+        "reason": { "type": "string", "enum": ["RELANCE_PAIEMENT", "NOUVELLE_COMMANDE", "SUIVI", "ANNIVERSAIRE"] },
+        "productName": { "type": "string" },
+        "amount": { "type": "integer" },
+        "message": { "type": "string" },
+        "done": { "type": "boolean" },
+        "completedAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "localId", "clientName", "whatsappPhone", "dueDate", "reason", "productName", "message", "done", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "User workspace audit trail entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "localId": { "type": "integer" },
+        "timestamp": { "type": "integer" },
+        "title": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "localId", "timestamp", "title", "details", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile document with RBAC role and account activation status."
+    },
+    "/users/{userId}/config/{configId}": {
+      "schema": { "$ref": "#/entities/WorkspaceConfig" },
+      "description": "Workspace settings, countries, and product categories."
+    },
+    "/users/{userId}/packs/{packId}": {
+      "schema": { "$ref": "#/entities/MembershipPack" },
+      "description": "Configured membership packs."
+    },
+    "/users/{userId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/MessageTemplate" },
+      "description": "Configured WhatsApp message templates."
+    },
+    "/users/{userId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Prospects and partners managed by the user."
+    },
+    "/users/{userId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "Converted clients managed by the user."
+    },
+    "/users/{userId}/interactions/{interactionId}": {
+      "schema": { "$ref": "#/entities/MemberInteraction" },
+      "description": "Exchange history entries for prospects and members."
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Validated product catalog items."
+    },
+    "/users/{userId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Orders, commissions, and delivery tracking."
+    },
+    "/users/{userId}/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/Withdrawal" },
+      "description": "Wallet withdrawal requests."
+    },
+    "/users/{userId}/followUps/{followUpId}": {
+      "schema": { "$ref": "#/entities/FollowUp" },
+      "description": "Follow-up reminders."
+    },
+    "/users/{userId}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Activity audit logs."
+    }
+  }
+}

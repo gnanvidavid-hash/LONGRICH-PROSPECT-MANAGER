@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.Flow
 
 sealed interface AuthLoginResult {
   data class UserSignedIn(val user: UserProfileSummary) : AuthLoginResult
-  data object AdminSignedIn : AuthLoginResult
   data object InvalidCredentials : AuthLoginResult
 }
 
@@ -28,15 +27,11 @@ sealed interface PinLoginResult {
 }
 
 /**
- * Storage abstraction layer allowing the local Room/DataStore implementation
- * to be swapped or synced with a remote backend later.
+ * Storage abstraction layer combining Room/DataStore offline responsiveness with
+ * Cloud Firestore per-user synchronization.
  */
 interface BusinessDataSource {
-  val hasPassword: Flow<Boolean>
-  val hasPin: Flow<Boolean>
-  val savedUsers: Flow<List<UserProfileSummary>>
-  val activeUser: Flow<UserProfileSummary?>
-  val isSessionConnected: Flow<Boolean>
+  val isPinLocked: Flow<Boolean>
 
   val settings: Flow<AppSettings>
   val countries: Flow<List<String>>
@@ -52,35 +47,19 @@ interface BusinessDataSource {
   val followUps: Flow<List<FollowUp>>
   val activityLogs: Flow<List<ActivityLog>>
 
-  suspend fun createAccount(
-    country: String,
-    lastName: String,
-    firstName: String,
-    password: String,
-    pin: String,
-  ): UserProfileSummary
-
-  suspend fun setPin(pin: String)
-  suspend fun loginWithPassword(password: String, preferredUserId: String? = null): AuthLoginResult
-  suspend fun loginOrUnlockWithPin(
-    pin: String,
-    preferredUserId: String? = null,
-    restrictToActiveSession: Boolean = false,
-  ): PinLoginResult
-  suspend fun disconnectSession()
-
-  suspend fun verifyOwnerPassword(password: String): Boolean
-  suspend fun verifyPin(pin: String): Boolean
-  fun verifyAdminAccessCode(code: String): Boolean
-  suspend fun changeOwnerPassword(currentPassword: String, newPassword: String): Boolean
-  suspend fun resetForgottenPassword(
-    lastName: String,
-    firstName: String,
-    country: String,
-    pin: String,
-    newPassword: String,
+  suspend fun syncWithCloudForUser(
+    uid: String,
+    countryHint: String,
+    displayNameHint: String,
   ): Result<Unit>
-  suspend fun changePin(currentPassword: String, newPin: String): Boolean
+
+  suspend fun clearWorkspaceOnSignOut()
+
+  fun hasPinForUser(uid: String): Flow<Boolean>
+  suspend fun setPinForUser(uid: String, pin: String)
+  suspend fun verifyPinForUser(uid: String, pin: String): Boolean
+  suspend fun clearPinForUser(uid: String)
+  suspend fun setAppLocked(locked: Boolean)
 
   suspend fun updateSettings(settings: AppSettings, logMessage: String? = null)
   suspend fun updateCountries(countries: List<String>)

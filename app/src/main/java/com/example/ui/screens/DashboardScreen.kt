@@ -24,13 +24,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LightMode
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonSearch
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.TaskAlt
@@ -55,6 +59,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,7 +69,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,13 +78,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.FollowUp
 import com.example.model.ThemeMode
 import com.example.ui.MainUiState
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.components.PasswordField
 import com.example.ui.components.StatusPill
 import com.example.ui.components.openWhatsApp
 import com.example.ui.theme.StatusDanger
@@ -94,12 +98,12 @@ import com.example.util.NotificationHelper
 @Composable
 fun DashboardScreen(
   uiState: MainUiState,
-  adminAuthError: String?,
   onToggleTheme: () -> Unit,
   onLock: () -> Unit,
   onSignOut: () -> Unit,
-  onUnlockAdmin: (String) -> Boolean,
-  onClearAdminAuthError: () -> Unit,
+  onSyncCloudNow: () -> Unit,
+  onSetupOrChangePin: (String, String) -> Unit,
+  onDisablePin: () -> Unit,
   onOpenAdmin: () -> Unit,
   onOpenFollowUps: () -> Unit,
   onOpenSales: () -> Unit,
@@ -131,8 +135,9 @@ fun DashboardScreen(
     }
 
   var showOverflowMenu by remember { mutableStateOf(false) }
-  var showAdminPrompt by remember { mutableStateOf(false) }
-  var adminCodeInput by remember { mutableStateOf("") }
+  var showPinConfigDialog by remember { mutableStateOf(false) }
+  var newPinInput by remember { mutableStateOf("") }
+  var confirmPinInput by remember { mutableStateOf("") }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
@@ -153,10 +158,15 @@ fun DashboardScreen(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
+          val countrySegment =
+            uiState.userProfile?.country?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
           Text(
-            text = "Tableau de bord • ${Formatters.formatDate(System.currentTimeMillis())}",
+            text =
+              "Tableau de bord$countrySegment • ${Formatters.formatDate(System.currentTimeMillis())}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -179,7 +189,7 @@ fun DashboardScreen(
           ) {
             Icon(
               imageVector = Icons.Filled.Lock,
-              contentDescription = "Verrouiller l'application",
+              contentDescription = "Verrouiller l'application (PIN)",
             )
           }
           Box {
@@ -196,18 +206,56 @@ fun DashboardScreen(
               expanded = showOverflowMenu,
               onDismissRequest = { showOverflowMenu = false },
             ) {
+              if (uiState.isAdminUser) {
+                DropdownMenuItem(
+                  text = { Text("Espace administrateur") },
+                  leadingIcon = {
+                    Icon(
+                      imageVector = Icons.Filled.AdminPanelSettings,
+                      contentDescription = null,
+                    )
+                  },
+                  onClick = {
+                    showOverflowMenu = false
+                    onOpenAdmin()
+                  },
+                  modifier = Modifier.testTag("dashboard_open_admin_menu_item"),
+                )
+              }
               DropdownMenuItem(
-                text = { Text("Accès administrateur") },
+                text = { Text(if (uiState.hasPin) "Modifier le code PIN" else "Configurer un code PIN") },
+                leadingIcon = {
+                  Icon(imageVector = Icons.Filled.Pin, contentDescription = null)
+                },
                 onClick = {
                   showOverflowMenu = false
-                  if (uiState.isAdminTabVisible) {
-                    onOpenAdmin()
-                  } else {
-                    onClearAdminAuthError()
-                    adminCodeInput = ""
-                    showAdminPrompt = true
-                  }
+                  newPinInput = ""
+                  confirmPinInput = ""
+                  showPinConfigDialog = true
                 },
+                modifier = Modifier.testTag("dashboard_pin_menu_item"),
+              )
+              DropdownMenuItem(
+                text = { Text("Synchroniser (Cloud Firestore)") },
+                leadingIcon = {
+                  Icon(imageVector = Icons.Filled.CloudSync, contentDescription = null)
+                },
+                onClick = {
+                  showOverflowMenu = false
+                  onSyncCloudNow()
+                },
+                modifier = Modifier.testTag("dashboard_sync_cloud_menu_item"),
+              )
+              DropdownMenuItem(
+                text = { Text("Verrouiller (PIN)") },
+                leadingIcon = {
+                  Icon(imageVector = Icons.Filled.Lock, contentDescription = null)
+                },
+                onClick = {
+                  showOverflowMenu = false
+                  onLock()
+                },
+                modifier = Modifier.testTag("dashboard_lock_menu_item"),
               )
               DropdownMenuItem(
                 text = { Text("Se déconnecter") },
@@ -439,7 +487,7 @@ fun DashboardScreen(
       }
     }
 
-    // 5 KPI Cards in Responsive Grid
+    // KPI Cards in Responsive Grid
     item {
       BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val columns = if (maxWidth >= 600.dp) 3 else 2
@@ -578,52 +626,59 @@ fun DashboardScreen(
     }
   }
 
-  if (showAdminPrompt) {
+  if (showPinConfigDialog) {
     AlertDialog(
-      onDismissRequest = { showAdminPrompt = false },
-      title = { Text("Accès administrateur") },
+      onDismissRequest = { showPinConfigDialog = false },
+      title = { Text(if (uiState.hasPin) "Modifier le code PIN (5 chiffres)" else "Configurer un code PIN") },
       text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Text(
-            text = "Saisissez le mot de passe administrateur pour afficher l'icône d'administration.",
+            text =
+              "Votre code PIN permet de déverrouiller rapidement votre session connectée sans devoir vous reconnecter.",
             style = MaterialTheme.typography.bodySmall,
           )
-          PasswordField(
-            value = adminCodeInput,
-            onValueChange = {
-              adminCodeInput = it
-              if (adminAuthError != null) onClearAdminAuthError()
-            },
-            label = "Mot de passe administrateur",
-            fieldTestTag = "dashboard_admin_code_input",
-            toggleTestTag = "dashboard_admin_code_toggle",
-            isError = adminAuthError != null,
-            errorText = adminAuthError,
-            imeAction = ImeAction.Done,
-            onDone = {
-              if (onUnlockAdmin(adminCodeInput)) {
-                showAdminPrompt = false
-                onOpenAdmin()
-              }
-            },
+          OutlinedTextField(
+            value = newPinInput,
+            onValueChange = { newPinInput = it.filter { ch -> ch.isDigit() }.take(5) },
+            label = { Text("Nouveau PIN (5 chiffres)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("dashboard_pin_new_input"),
           )
+          OutlinedTextField(
+            value = confirmPinInput,
+            onValueChange = { confirmPinInput = it.filter { ch -> ch.isDigit() }.take(5) },
+            label = { Text("Confirmer le PIN") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("dashboard_pin_confirm_input"),
+          )
+          if (uiState.hasPin) {
+            TextButton(
+              onClick = {
+                onDisablePin()
+                showPinConfigDialog = false
+              },
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text("Désactiver le verrouillage par code PIN", color = MaterialTheme.colorScheme.error)
+            }
+          }
         }
       },
       confirmButton = {
         Button(
           onClick = {
-            if (onUnlockAdmin(adminCodeInput)) {
-              showAdminPrompt = false
-              onOpenAdmin()
-            }
+            onSetupOrChangePin(newPinInput, confirmPinInput)
+            showPinConfigDialog = false
           },
-          modifier = Modifier.testTag("dashboard_admin_unlock_btn"),
+          modifier = Modifier.testTag("dashboard_pin_save_button"),
         ) {
-          Text("Déverrouiller")
+          Text("Enregistrer")
         }
       },
       dismissButton = {
-        TextButton(onClick = { showAdminPrompt = false }) { Text("Annuler") }
+        TextButton(onClick = { showPinConfigDialog = false }) { Text("Annuler") }
       },
     )
   }

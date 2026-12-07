@@ -1,8 +1,25 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.AppDatabase
+import com.example.data.local.PreferencesStore
+import com.example.data.repository.LocalBusinessRepository
+import com.example.model.InterestType
+import com.example.model.Member
+import com.example.model.MemberStatus
+import com.example.util.AppCheckCoordinator
+import com.example.util.getAppCheckDiagnosticInfo
+import com.google.firebase.FirebaseApp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -12,10 +29,95 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class ExampleRobolectricTest {
 
+  private lateinit var context: Context
+  private lateinit var db: AppDatabase
+
+  @Before
+  fun setUp() {
+    context = ApplicationProvider.getApplicationContext()
+    db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+    AppCheckCoordinator.resetForTesting()
+  }
+
+  @After
+  fun tearDown() {
+    db.close()
+    AppCheckCoordinator.resetForTesting()
+  }
+
   @Test
-  fun `read string from context`() {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val appName = context.getString(R.string.app_name)
-    assertEquals("Prospect Manager", appName)
+  fun `read string and firebase resources from context`() {
+    assertEquals("Prospect Manager", context.getString(R.string.app_name))
+    assertEquals(
+      "ai-studio-android-prospect-3d44993e-e4a6-49ef-ae7c-5b914118cf86",
+      context.getString(R.string.firestore_database_id),
+    )
+    assertEquals("com.aistudio.longrichpro.krvmpq", context.packageName)
+  }
+
+  @Test
+  fun `app check configures once in debug mode and stores debug token synchronously`() {
+    val intent =
+      Intent().apply {
+        putExtra("FIREBASE_APPCHECK_DEBUG_TOKEN", "00000000-1111-2222-3333-444444444444")
+      }
+
+    val firstInit = AppCheckCoordinator.configureOnce(context, intent)
+    assertTrue(firstInit)
+    assertTrue(AppCheckCoordinator.isConfigured())
+
+    // Second invocation must be a safe no-op without duplicate initialization errors.
+    val secondInit = AppCheckCoordinator.configureOnce(context, null)
+    assertTrue(secondInit)
+
+    val app = FirebaseApp.getApps(context).first()
+    val prefs =
+      context.getSharedPreferences(
+        "com.google.firebase.appcheck.debug.store.${app.persistenceKey}",
+        Context.MODE_PRIVATE,
+      )
+    assertEquals(
+      "00000000-1111-2222-3333-444444444444",
+      prefs.getString("com.google.firebase.appcheck.debug.DEBUG_SECRET", null),
+    )
+
+    val diagnostic = getAppCheckDiagnosticInfo(context)
+    assertTrue(diagnostic.isInitialized)
+    assertEquals("com.aistudio.longrichpro.krvmpq", diagnostic.packageName)
+    assertEquals("gen-lang-client-0872058054", diagnostic.projectId)
+    assertTrue(diagnostic.providerName.contains("DebugAppCheckProviderFactory"))
+  }
+
+  @Test
+  fun `prospect persistence and uid scoped pin lock work end to end`() = runBlocking {
+    val prefs = PreferencesStore(context)
+    val repo = LocalBusinessRepository(database = db, preferencesStore = prefs, cloudGateway = null)
+
+    // Save a new prospect and verify Room persistence + auto follow-up + interaction log
+    repo.upsertMember(
+      Member(
+        name = "Aïcha Koné",
+        whatsappPhone = "+2250701020304",
+        country = "Côte d'Ivoire",
+        status = MemberStatus.NOUVEAU,
+        packLevel = "Étudiant",
+        registrationDate = System.currentTimeMillis(),
+        interestType = InterestType.PRODUITS,
+        notes = "Intéressée par la gamme hygiène",
+      )
+    )
+
+    val savedMembers = repo.members.first()
+    assertEquals(1, savedMembers.size)
+    assertEquals("Aïcha Koné", savedMembers.first().name)
+    assertEquals(1, repo.followUps.first().size)
+    assertEquals(1, repo.interactions.first().size)
+
+    // Configure per-UID PIN lock & verify isolation between UIDs
+    repo.setPinForUser("uid_alpha", "54321")
+    assertTrue(repo.hasPinForUser("uid_alpha").first())
+    assertFalse(repo.hasPinForUser("uid_beta").first())
+    assertTrue(repo.verifyPinForUser("uid_alpha", "54321"))
+    assertFalse(repo.verifyPinForUser("uid_alpha", "99999"))
   }
 }
