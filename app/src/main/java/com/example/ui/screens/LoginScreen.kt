@@ -222,7 +222,7 @@ fun FirebaseAuthScreen(
         modifier = Modifier.padding(16.dp).size(36.dp),
       )
     },
-    subtitle = "Authentification Firebase & synchronisation Cloud Firestore",
+    subtitle = "Votre espace professionnel de gestion des prospects",
   ) {
     Card(
       modifier = Modifier.fillMaxWidth(),
@@ -370,7 +370,7 @@ fun FirebaseAuthScreen(
         } else {
           // Sign-up mode: Country MUST be written first before creating account
           Text(
-            text = "Écrivez votre pays avant de créer votre compte Firebase.",
+            text = "Écrivez votre pays avant de créer votre compte.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary,
           )
@@ -550,7 +550,7 @@ fun FirebaseAuthScreen(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Text(
             text =
-              "Saisissez votre adresse e-mail Firebase. Vous recevrez un lien sécurisé pour choisir un nouveau mot de passe.",
+              "Saisissez votre adresse e-mail. Vous recevrez un lien sécurisé pour choisir un nouveau mot de passe.",
             style = MaterialTheme.typography.bodySmall,
           )
           OutlinedTextField(
@@ -651,13 +651,13 @@ fun CountryOnboardingScreen(
         Text(text = "Votre pays & identité", style = MaterialTheme.typography.titleLarge)
         if (email.isNotBlank()) {
           Text(
-            text = "Compte Firebase : $email",
+            text = "Compte : $email",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary,
           )
         }
         Text(
-          text = "Indiquez votre pays d'activité et votre nom pour finaliser la création de votre profil Cloud Firestore.",
+          text = "Indiquez votre pays d'activité et votre nom pour finaliser la création de votre profil.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -928,7 +928,7 @@ fun ProfileLoadErrorScreen(
         modifier = Modifier.padding(16.dp).size(36.dp),
       )
     },
-    subtitle = "Impossible de charger votre profil Cloud Firestore",
+    subtitle = "Impossible de charger votre profil",
   ) {
     Card(
       modifier = Modifier.fillMaxWidth(),
@@ -1022,7 +1022,7 @@ private fun AuthBackdrop(
       content()
 
       Text(
-        text = "Votre session Firebase reste active après fermeture. Vous pouvez aussi configurer un code PIN de déverrouillage rapide.",
+        text = "Votre session reste active après fermeture. Vous pouvez aussi configurer un code PIN de déverrouillage rapide.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,

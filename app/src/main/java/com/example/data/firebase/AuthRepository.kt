@@ -70,7 +70,7 @@ class AuthRepository(
       if (user != null) {
         EmailAuthOutcome.Success(user)
       } else {
-        EmailAuthOutcome.Error("Connexion réussie, mais session Firebase vide.")
+        EmailAuthOutcome.Error("Connexion impossible pour le moment. Veuillez réessayer.")
       }
     } catch (e: CancellationException) {
       throw e
@@ -101,7 +101,7 @@ class AuthRepository(
     return try {
       val result = auth.createUserWithEmailAndPassword(cleanEmail, password).await()
       val user = result.user
-        ?: return EmailAuthOutcome.Error("Compte créé, mais session Firebase introuvable.")
+        ?: return EmailAuthOutcome.Error("Compte créé, mais ouverture de session impossible. Veuillez vous reconnecter.")
 
       val fullName = listOf(cleanFirst, cleanLast).filter { it.isNotEmpty() }.joinToString(" ")
       if (fullName.isNotBlank()) {
@@ -203,12 +203,12 @@ class AuthRepository(
         context.getString(R.string.default_web_client_id)
       } catch (e: Exception) {
         return GoogleSignInOutcome.Error(
-          "Configuration Google Sign-In manquante (default_web_client_id introuvable)."
+          "Connexion Google temporairement indisponible. Utilisez votre adresse e-mail et mot de passe."
         )
       }
     if (clientId.isBlank()) {
       return GoogleSignInOutcome.Error(
-        "Client Web Google non configuré. Vérifiez google-services.json."
+        "Connexion Google temporairement indisponible. Utilisez votre adresse e-mail et mot de passe."
       )
     }
 
@@ -227,10 +227,10 @@ class AuthRepository(
         if (user != null) {
           GoogleSignInOutcome.Success(user)
         } else {
-          GoogleSignInOutcome.Error("Connexion Google réussie, mais session Firebase vide.")
+          GoogleSignInOutcome.Error("Connexion Google incomplète. Veuillez réessayer.")
         }
       } else {
-        GoogleSignInOutcome.Error("Type d'identifiant Google inattendu.")
+        GoogleSignInOutcome.Error("Impossible de finaliser la connexion Google. Veuillez réessayer.")
       }
     } catch (e: GetCredentialCancellationException) {
       Log.w(AUTH_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)

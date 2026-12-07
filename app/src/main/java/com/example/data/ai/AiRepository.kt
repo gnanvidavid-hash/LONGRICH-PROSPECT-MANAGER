@@ -218,7 +218,7 @@ class FirebaseAiRepository(private val context: Context) : AiRepository {
   private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel {
     if (!ensureFirebaseReady()) {
       throw IllegalStateException(
-        "Configuration Firebase absente dans cet APK. Vérifiez que app/google-services.json est inclus lors de la compilation."
+        "Service d'assistance temporairement indisponible. Veuillez réessayer plus tard."
       )
     }
     return Firebase.ai.generativeModel(
@@ -308,11 +308,17 @@ class FirebaseAiRepository(private val context: Context) : AiRepository {
         val rawMsg = e.localizedMessage.orEmpty()
         val displayMsg =
           when {
-            rawMsg.contains("Default FirebaseApp is not initialized", ignoreCase = true) ->
-              "Configuration Firebase absente dans cet APK. Vérifiez que app/google-services.json est bien inclus dans la build."
+            rawMsg.contains("Default FirebaseApp is not initialized", ignoreCase = true) ||
+              rawMsg.contains("indisponible", ignoreCase = true) ->
+              "Service d'assistance temporairement indisponible. Veuillez réessayer plus tard."
             rawMsg.contains("App Check", ignoreCase = true) || rawMsg.contains("403") ->
-              "Jeton Firebase App Check refusé. En mode Debug, copiez le Debug Token affiché dans Logcat (filtre DebugAppCheckProvider) et enregistrez-le dans Firebase Console > App Check pour ${context.packageName}. En production, distribuez via Google Play (Play Integrity)."
-            else -> rawMsg.ifBlank { "Erreur lors de la génération avec Gemini AI." }
+              if (com.example.BuildConfig.DEBUG) {
+                "Accès refusé sur cet appareil de test non autorisé."
+              } else {
+                "Impossible de vérifier l'authenticité de l'application. Assurez-vous d'utiliser une version officielle à jour."
+              }
+            else ->
+              "Impossible de générer la réponse pour le moment. Vérifiez votre connexion Internet et réessayez."
           }
         emit(AiAssistantUiState.Error(displayMsg))
       }

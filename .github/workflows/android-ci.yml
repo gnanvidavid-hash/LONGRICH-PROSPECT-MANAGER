@@ -72,24 +72,76 @@ jobs:
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
 
-      - name: Exécuter les tests unitaires
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.BusinessCalculationsTest" --stacktrace
+      - name: Exécuter les tests unitaires et Robolectric
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
 
-      - name: Compiler l'APK Debug
+      - name: Afficher les empreintes SHA du keystore Debug
+        run: |
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android | grep -E "SHA1:|SHA256:" || true
+
+      - name: Compiler l'APK Debug (Tests internes uniquement)
         run: ./gradlew :app:assembleDebug --stacktrace
 
-      - name: Publier l'APK en artefact téléchargeable
+      - name: Publier l'APK Debug en artefact (tests personnels uniquement)
         uses: actions/upload-artifact@v4
         with:
           name: ProspectManager-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
-      - name: Créer une Release GitHub sur tag v*
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Vérifier la compilation Release
+        run: ./gradlew :app:compileReleaseKotlin :app:compileReleaseJavaWithJavac --stacktrace
+
+      - name: Préparer le keystore Release (si configuré)
+        id: release_signing
+        env:
+          UPLOAD_KEYSTORE_B64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$UPLOAD_KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$UPLOAD_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
+            echo "Empreintes SHA du certificat de signature Release (alias upload) :"
+            keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload -keypass "$KEY_PASSWORD" | grep -E "SHA1:|SHA256:"
+            echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Secrets UPLOAD_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD non configurés : génération APK/AAB Release signés ignorée."
+            echo "has_release_signing=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compiler l'APK Release signé (distribution directe WhatsApp) et l'AAB Release (Google Play)
+        if: steps.release_signing.outputs.has_release_signing == 'true'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease :app:bundleRelease --stacktrace
+          rm -f my-upload-key.jks
+
+      - name: Publier l'APK Release signé (WhatsApp)
+        if: steps.release_signing.outputs.has_release_signing == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProspectManager-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          retention-days: 90
+
+      - name: Publier le Bundle AAB Release (Google Play Store)
+        if: steps.release_signing.outputs.has_release_signing == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProspectManager-release-aab
+          path: app/build/outputs/bundle/release/app-release.aab
+          retention-days: 90
+
+      - name: Créer une Release GitHub sur tag v* (fichiers Release uniquement)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.release_signing.outputs.has_release_signing == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/bundle/release/app-release.aab
           generate_release_notes: true
 
       - name: Notifier le webhook sortant (optionnel)

@@ -56,7 +56,36 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `app check configures once in debug mode and stores debug token synchronously`() {
+  fun `app check does not fabricate local debug secrets or expose tokens when no intent token is supplied`() {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+      FirebaseApp.initializeApp(context)
+    }
+    val app = FirebaseApp.getApps(context).first()
+    val prefs =
+      context.getSharedPreferences(
+        "com.google.firebase.appcheck.debug.store.${app.persistenceKey}",
+        Context.MODE_PRIVATE,
+      )
+    prefs.edit().clear().commit()
+
+    val initialized = AppCheckCoordinator.configureOnce(context, null)
+    assertTrue(initialized)
+    assertTrue(AppCheckCoordinator.isConfigured())
+
+    // Must never generate or persist a fake local UUID secret.
+    val persisted = prefs.getString("com.google.firebase.appcheck.debug.DEBUG_SECRET", null)
+    assertEquals(null, persisted)
+
+    val diagnostic = getAppCheckDiagnosticInfo(context)
+    assertTrue(diagnostic.isInitialized)
+    assertTrue(diagnostic.isDebugBuild)
+    assertEquals("com.aistudio.longrichpro.krvmpq", diagnostic.packageName)
+    assertEquals("gen-lang-client-0872058054", diagnostic.projectId)
+    assertTrue(diagnostic.providerName.contains("DebugAppCheckProviderFactory"))
+  }
+
+  @Test
+  fun `app check configures once in debug mode and stores explicit ci intent token synchronously`() {
     val intent =
       Intent().apply {
         putExtra("FIREBASE_APPCHECK_DEBUG_TOKEN", "00000000-1111-2222-3333-444444444444")
@@ -163,7 +192,7 @@ class ExampleRobolectricTest {
         "ERROR_EMAIL_ALREADY_IN_USE" to "existe déjà",
         "ERROR_WEAK_PASSWORD" to "au moins 6",
         "ERROR_USER_NOT_FOUND" to "Aucun compte",
-        "ERROR_OPERATION_NOT_ALLOWED" to "activée",
+        "ERROR_OPERATION_NOT_ALLOWED" to "disponible",
         "ERROR_INVALID_EMAIL" to "invalide",
       )
     cases.forEach { (code, expectedFragment) ->

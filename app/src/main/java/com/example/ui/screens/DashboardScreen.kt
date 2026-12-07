@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.TrendingUp
@@ -110,6 +111,7 @@ fun DashboardScreen(
   onSetupOrChangePin: (String, String) -> Unit,
   onDisablePin: () -> Unit,
   onOpenAdmin: () -> Unit,
+  onOpenSettings: () -> Unit,
   onOpenFollowUps: () -> Unit,
   onOpenSales: () -> Unit,
   onOpenAiAssistant: () -> Unit,
@@ -228,6 +230,17 @@ fun DashboardScreen(
                 )
               }
               DropdownMenuItem(
+                text = { Text("Paramètres") },
+                leadingIcon = {
+                  Icon(imageVector = Icons.Filled.Settings, contentDescription = null)
+                },
+                onClick = {
+                  showOverflowMenu = false
+                  onOpenSettings()
+                },
+                modifier = Modifier.testTag("dashboard_open_settings_menu_item"),
+              )
+              DropdownMenuItem(
                 text = { Text(if (uiState.hasPin) "Modifier le code PIN" else "Configurer un code PIN") },
                 leadingIcon = {
                   Icon(imageVector = Icons.Filled.Pin, contentDescription = null)
@@ -241,7 +254,7 @@ fun DashboardScreen(
                 modifier = Modifier.testTag("dashboard_pin_menu_item"),
               )
               DropdownMenuItem(
-                text = { Text("Synchroniser (Cloud Firestore)") },
+                text = { Text("Synchroniser les données") },
                 leadingIcon = {
                   Icon(imageVector = Icons.Filled.CloudSync, contentDescription = null)
                 },
@@ -271,24 +284,24 @@ fun DashboardScreen(
                   showOverflowMenu = false
                   onSendPasswordReset()
                 },
-                modifier = Modifier.testTag("dashboard_reset_password_menu_item"),
-              )
-              DropdownMenuItem(
-                text = { Text("Se déconnecter") },
-                leadingIcon = {
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                    contentDescription = null,
-                  )
-                },
-                onClick = {
-                  showOverflowMenu = false
-                  onSignOut()
-                },
-                modifier = Modifier.testTag("dashboard_sign_out_menu_item"),
-              )
+                  modifier = Modifier.testTag("dashboard_reset_password_menu_item"),
+                )
+                DropdownMenuItem(
+                  text = { Text("Se déconnecter") },
+                  leadingIcon = {
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Filled.Logout,
+                      contentDescription = null,
+                    )
+                  },
+                  onClick = {
+                    showOverflowMenu = false
+                    onSignOut()
+                  },
+                  modifier = Modifier.testTag("dashboard_sign_out_menu_item"),
+                )
+              }
             }
-          }
         }
       }
     }
@@ -751,11 +764,11 @@ fun DashboardScreen(
           Text("Enregistrer")
         }
       },
-      dismissButton = {
-        TextButton(onClick = { showPinConfigDialog = false }) { Text("Annuler") }
-      },
-    )
-  }
+        dismissButton = {
+          TextButton(onClick = { showPinConfigDialog = false }) { Text("Annuler") }
+        },
+      )
+    }
 }
 
 private data class KpiCardData(

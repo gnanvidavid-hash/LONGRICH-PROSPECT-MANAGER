@@ -211,20 +211,20 @@ service cloud.firestore {
         hasValidTimestampsOnCreate(incoming()) &&
         isValidUserProfile(incoming());
 
-      // Update: owner (if active) can update non-RBAC fields only; admin can manage role & active
+      // Update: owner (if active) can update non-RBAC fields only; single primary admin can manage active status; role is strictly immutable
       allow update: if isSignedIn() &&
         isValidId(userId) &&
         isValidUserProfile(incoming()) &&
         hasValidTimestampsOnUpdate(incoming()) &&
         incoming().uid == existing().uid &&
+        incoming().role == existing().role &&
         (
           (
             isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'firstName', 'lastName', 'email', 'country', 'role', 'active', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'firstName', 'lastName', 'email', 'country', 'active', 'updatedAt'])
           ) || (
             isOwner(userId) &&
             existing().active == true &&
-            incoming().role == existing().role &&
             incoming().active == existing().active &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'firstName', 'lastName', 'email', 'country', 'updatedAt'])
           )

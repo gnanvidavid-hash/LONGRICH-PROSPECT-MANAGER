@@ -246,7 +246,7 @@ test("owner can update profile fields but cannot escalate role, change active, o
   );
 });
 
-test("admin can list users, manage user activation and roles; non-admin cannot", async () => {
+test("single primary admin can list users and manage activation, but role promotion is immutable", async () => {
   await seedUsers();
   const aliceDb = testEnv.authenticatedContext("alice").firestore();
   const adminDb = testEnv.authenticatedContext("admin1").firestore();
@@ -258,7 +258,7 @@ test("admin can list users, manage user activation and roles; non-admin cannot",
   // Admin can list all users
   await assertSucceeds(adminDb.collection("users").get());
 
-  // Admin can disable bob and promote/demote role
+  // Admin can disable and re-enable bob
   await assertSucceeds(
     adminDb.doc("users/bob").update({
       active: false,
@@ -267,8 +267,15 @@ test("admin can list users, manage user activation and roles; non-admin cannot",
   );
   await assertSucceeds(
     adminDb.doc("users/bob").update({
-      role: "admin",
       active: true,
+      updatedAt: validTimestamp(),
+    })
+  );
+
+  // Even admin cannot promote another user to admin from client code (single primary admin invariant)
+  await assertFails(
+    adminDb.doc("users/bob").update({
+      role: "admin",
       updatedAt: validTimestamp(),
     })
   );

@@ -69,18 +69,17 @@ fun toFrenchFirebaseMessage(exception: Throwable): String {
   if (firestoreEx != null) {
     return when (firestoreEx.code) {
       FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-        "Accès refusé par les règles de sécurité Firestore. Vérifiez que votre compte est actif et autorisé."
+        "Accès non autorisé. Vérifiez que votre compte est actif."
       FirebaseFirestoreException.Code.UNAUTHENTICATED ->
         "Session expirée. Veuillez vous reconnecter."
       FirebaseFirestoreException.Code.UNAVAILABLE ->
-        "Service Cloud Firestore temporairement indisponible. Vérifiez votre connexion Internet."
+        "Service momentanément indisponible. Vérifiez votre connexion Internet."
       FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
         "Délai de connexion dépassé. Réessayez dans un instant."
       FirebaseFirestoreException.Code.NOT_FOUND ->
-        "Document ou base Firestore introuvable."
+        "Informations introuvables. Veuillez réessayer."
       else ->
-        firestoreEx.localizedMessage
-          ?: "Erreur de synchronisation Cloud Firestore (${firestoreEx.code.name})."
+        "La synchronisation des données a échoué. Veuillez réessayer."
     }
   }
 
@@ -99,13 +98,13 @@ fun toFrenchFirebaseMessage(exception: Throwable): String {
       "ERROR_WEAK_PASSWORD" ->
         "Mot de passe trop faible. Utilisez au moins 6 caractères."
       "ERROR_OPERATION_NOT_ALLOWED" ->
-        "Cette méthode de connexion n'est pas activée dans Firebase Console > Authentication."
+        "Cette méthode de connexion n'est pas disponible pour le moment."
       "ERROR_REQUIRES_RECENT_LOGIN" ->
         "Par sécurité, veuillez vous reconnecter avant d'effectuer cette opération."
       "ERROR_NETWORK_REQUEST_FAILED" ->
         "Erreur réseau. Vérifiez votre connexion Internet puis réessayez."
       "ERROR_USER_DISABLED" ->
-        "Ce compte Firebase a été désactivé par un administrateur."
+        "Ce compte a été désactivé par l'administrateur."
       "ERROR_USER_TOKEN_EXPIRED",
       "ERROR_INVALID_USER_TOKEN" ->
         "Votre session a expiré. Veuillez vous reconnecter."
@@ -113,7 +112,8 @@ fun toFrenchFirebaseMessage(exception: Throwable): String {
         "Un compte existe déjà avec cette adresse e-mail via une autre méthode de connexion."
       "ERROR_TOO_MANY_REQUESTS" ->
         "Trop de tentatives. Veuillez patienter quelques instants avant de réessayer."
-      else -> authEx.localizedMessage ?: "Erreur d'authentification Firebase (${authEx.errorCode})."
+      else ->
+        "Impossible de valider la connexion. Veuillez vérifier vos informations et réessayer."
     }
   }
 
@@ -122,12 +122,21 @@ fun toFrenchFirebaseMessage(exception: Throwable): String {
   }
 
   val raw = causes.firstNotNullOfOrNull { it.message?.takeIf(String::isNotBlank) }.orEmpty()
-  if (raw.contains("App Check", ignoreCase = true)) {
-    return "Jeton Firebase App Check invalide. En mode Debug, enregistrez le Debug Token Logcat dans Firebase Console > App Check."
+  if (raw.contains("App Check", ignoreCase = true) || raw.contains("integrity", ignoreCase = true)) {
+    return if (com.example.BuildConfig.DEBUG) {
+      "Vérification de sécurité refusée sur cet appareil de test non autorisé."
+    } else {
+      "Impossible de vérifier la sécurité et l'authenticité de l'application. Assurez-vous d'utiliser une version officielle à jour."
+    }
   }
+
   val firebaseEx = causes.filterIsInstance<FirebaseException>().firstOrNull()
-  if (firebaseEx != null && !firebaseEx.localizedMessage.isNullOrBlank()) {
-    return firebaseEx.localizedMessage!!
+  if (firebaseEx != null) {
+    runCatching { Log.w("FirestoreError", "Unhandled technical error: ${firebaseEx.message}") }
+    return "Une erreur de connexion est survenue. Veuillez réessayer."
   }
-  return raw.ifBlank { "Une erreur technique est survenue. Veuillez réessayer." }
+  if (raw.isNotBlank()) {
+    runCatching { Log.w("FirestoreError", "Unhandled error: $raw") }
+  }
+  return "Une erreur est survenue. Veuillez réessayer."
 }

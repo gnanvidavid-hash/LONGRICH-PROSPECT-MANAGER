@@ -92,8 +92,8 @@ import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
+import com.example.util.AppCheckCoordinator
 import com.example.util.Formatters
-import com.example.util.getAppCheckDiagnosticInfo
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -108,7 +108,6 @@ fun AdminScreen(
   onSaveCategories: (List<String>) -> Unit,
   onSaveTemplates: (List<MessageTemplate>) -> Unit,
   onToggleUserActive: (UserProfile) -> Unit,
-  onToggleUserRole: (UserProfile) -> Unit,
   onSetupOrChangePin: (String, String) -> Unit,
   onDisablePin: () -> Unit,
   onRefreshEmailVerification: () -> Unit,
@@ -138,7 +137,7 @@ fun AdminScreen(
       Column(modifier = Modifier.weight(1f)) {
         Text(text = "Administration", style = MaterialTheme.typography.headlineMedium)
         Text(
-          text = "Rôle vérifié côté serveur (Cloud Firestore)",
+          text = "Espace réservé à l'administrateur principal",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -202,7 +201,6 @@ fun AdminScreen(
         AdminUsersTab(
           uiState = uiState,
           onToggleUserActive = onToggleUserActive,
-          onToggleUserRole = onToggleUserRole,
         )
       3 ->
         AdminDataTab(
@@ -262,7 +260,7 @@ private fun AdminUnauthorizedCard() {
         )
         Text(
           text =
-            "Votre compte ne dispose pas du rôle « Administrateur » dans Cloud Firestore (/users/{uid}). Les autorisations sont vérifiées côté serveur.",
+            "Votre compte ne dispose pas des droits d'administration requis pour accéder à cet espace.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           textAlign = TextAlign.Center,
@@ -329,12 +327,12 @@ private fun AdminSettingsTab(
             )
             Column {
               Text(
-                text = "Cloud Firestore",
+                text = "Synchronisation des données",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
               )
               Text(
-                text = uiState.cloudSyncStatus ?: "Connecté au cloud Firebase",
+                text = uiState.cloudSyncStatus ?: "Synchronisation automatique active",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -481,11 +479,9 @@ private fun AdminSettingsTab(
 private fun AdminUsersTab(
   uiState: MainUiState,
   onToggleUserActive: (UserProfile) -> Unit,
-  onToggleUserRole: (UserProfile) -> Unit,
 ) {
   var searchQuery by rememberSaveable { mutableStateOf("") }
   var pendingActiveToggleTarget by remember { mutableStateOf<UserProfile?>(null) }
-  var pendingRoleToggleTarget by remember { mutableStateOf<UserProfile?>(null) }
 
   val filteredUsers =
     remember(uiState.adminUsers, searchQuery) {
@@ -565,7 +561,7 @@ private fun AdminUsersTab(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
           Text(
-            text = "Aucun compte utilisateur trouvé dans Cloud Firestore.",
+            text = "Aucun compte utilisateur enregistré.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(16.dp),
@@ -600,7 +596,7 @@ private fun AdminUsersTab(
                   overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                  text = user.email.ifBlank { user.uid },
+                  text = user.email.ifBlank { "Adresse e-mail non renseignée" },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   maxLines = 1,
@@ -639,7 +635,7 @@ private fun AdminUsersTab(
 
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.Start,
               verticalAlignment = Alignment.CenterVertically,
             ) {
               StatusPill(
@@ -649,58 +645,29 @@ private fun AdminUsersTab(
                   else StatusWarning.copy(alpha = 0.16f),
                 contentColor = if (user.isEmailVerified) StatusSuccess else StatusWarning,
               )
-              Text(
-                text = "UID : ${user.uid.take(8)}…",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
             }
 
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            OutlinedButton(
+              onClick = { pendingActiveToggleTarget = user },
+              enabled = !isCurrentSelf,
+              colors =
+                if (user.active) {
+                  ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                } else {
+                  ButtonDefaults.outlinedButtonColors(contentColor = StatusSuccess)
+                },
+              modifier =
+                Modifier.fillMaxWidth()
+                  .minimumInteractiveComponentSize()
+                  .testTag("admin_user_toggle_active_${user.uid}"),
             ) {
-              OutlinedButton(
-                onClick = { pendingActiveToggleTarget = user },
-                enabled = !isCurrentSelf,
-                colors =
-                  if (user.active) {
-                    ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                  } else {
-                    ButtonDefaults.outlinedButtonColors(contentColor = StatusSuccess)
-                  },
-                modifier =
-                  Modifier.weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .testTag("admin_user_toggle_active_${user.uid}"),
-              ) {
-                Icon(
-                  imageVector = if (user.active) Icons.Filled.Block else Icons.Filled.CheckCircle,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(if (user.active) "Désactiver" else "Activer", maxLines = 1)
-              }
-              OutlinedButton(
-                onClick = { pendingRoleToggleTarget = user },
-                enabled = !(isCurrentSelf && user.role == UserRole.ADMIN),
-                modifier =
-                  Modifier.weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .testTag("admin_user_toggle_role_${user.uid}"),
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.AdminPanelSettings,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                  if (user.role == UserRole.ADMIN) "Retirer Admin" else "Passer Admin",
-                  maxLines = 1,
-                )
-              }
+              Icon(
+                imageVector = if (user.active) Icons.Filled.Block else Icons.Filled.CheckCircle,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(if (user.active) "Désactiver le compte" else "Réactiver le compte", maxLines = 1)
             }
           }
         }
@@ -719,7 +686,7 @@ private fun AdminUsersTab(
       text = {
         Text(
           if (target.active) {
-            "Le compte de ${target.displayName} (${target.email}) ne pourra plus accéder à ses données ni écrire dans Cloud Firestore tant qu'il reste désactivé."
+            "Le compte de ${target.displayName} (${target.email}) ne pourra plus accéder à son espace tant qu'il reste désactivé."
           } else {
             "Réactiver le compte de ${target.displayName} (${target.email}) ?"
           }
@@ -743,40 +710,6 @@ private fun AdminUsersTab(
       },
       dismissButton = {
         TextButton(onClick = { pendingActiveToggleTarget = null }) { Text("Annuler") }
-      },
-    )
-  }
-
-  pendingRoleToggleTarget?.let { target ->
-    val willPromote = target.role != UserRole.ADMIN
-    AlertDialog(
-      onDismissRequest = { pendingRoleToggleTarget = null },
-      title = {
-        Text(
-          if (willPromote) "Promouvoir administrateur ?" else "Retirer le rôle administrateur ?"
-        )
-      },
-      text = {
-        Text(
-          if (willPromote) {
-            "${target.displayName} (${target.email}) pourra gérer les utilisateurs et paramètres administrateur côté serveur."
-          } else {
-            "${target.displayName} (${target.email}) redeviendra utilisateur standard."
-          }
-        )
-      },
-      confirmButton = {
-        Button(
-          onClick = {
-            onToggleUserRole(target)
-            pendingRoleToggleTarget = null
-          }
-        ) {
-          Text("Confirmer")
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { pendingRoleToggleTarget = null }) { Text("Annuler") }
       },
     )
   }
@@ -1164,7 +1097,7 @@ private fun AdminDataTab(
           onClick = {
             scope.launch {
               pendingContentToWrite = onExportBackupJson()
-              exportJsonLauncher.launch("longrich_pro_sauvegarde.json")
+              exportJsonLauncher.launch("prospect_manager_sauvegarde.json")
             }
           },
           modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("export_json_btn"),
@@ -1262,7 +1195,7 @@ private fun AdminDataTab(
       title = { Text("Restaurer cette sauvegarde ?") },
       text = {
         Text(
-          "L'importation remplacera vos données actuelles par le contenu du fichier JSON sélectionné et les synchronisera avec Cloud Firestore."
+          "L'importation remplacera vos données actuelles par le contenu du fichier sélectionné et mettra à jour votre espace."
         )
       },
       confirmButton = {
@@ -1303,8 +1236,7 @@ private fun AdminSecurityAndJournalTab(
   onSendPasswordReset: () -> Unit,
   onTestAppCheckToken: () -> Unit,
 ) {
-  val context = LocalContext.current
-  val appCheckInfo = remember(context) { getAppCheckDiagnosticInfo(context) }
+  val isSecurityInitialized = remember { AppCheckCoordinator.isConfigured() }
 
   var newPin by remember { mutableStateOf("") }
   var confirmNewPin by remember { mutableStateOf("") }
@@ -1314,7 +1246,7 @@ private fun AdminSecurityAndJournalTab(
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    // App Check Diagnostics Card
+    // Sécurité du compte (aucun détail technique ou identifiant interne exposé)
     item {
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1339,35 +1271,22 @@ private fun AdminSecurityAndJournalTab(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
               )
-              Text("Firebase App Check", style = MaterialTheme.typography.titleMedium)
+              Text("Sécurité du compte", style = MaterialTheme.typography.titleMedium)
             }
             StatusPill(
-              text = if (appCheckInfo.isInitialized) "Initialisé" else "Non initialisé",
+              text = if (isSecurityInitialized) "Active" else "En attente",
               containerColor =
-                if (appCheckInfo.isInitialized) StatusSuccess.copy(alpha = 0.16f)
+                if (isSecurityInitialized) StatusSuccess.copy(alpha = 0.16f)
                 else StatusDanger.copy(alpha = 0.16f),
-              contentColor = if (appCheckInfo.isInitialized) StatusSuccess else StatusDanger,
+              contentColor = if (isSecurityInitialized) StatusSuccess else StatusDanger,
             )
           }
 
           Text(
-            text = "Projet : ${appCheckInfo.projectId}\nPackage : ${appCheckInfo.packageName}\nFournisseur : ${appCheckInfo.providerName}",
+            text = "Protection de l'application et contrôle des accès activés.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-
-          Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Text(
-              text = appCheckInfo.consoleInstructions,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(10.dp),
-            )
-          }
 
           appCheckTestStatus?.let { status ->
             Text(
@@ -1375,7 +1294,7 @@ private fun AdminSecurityAndJournalTab(
               style = MaterialTheme.typography.bodySmall,
               fontWeight = FontWeight.Medium,
               color =
-                if (status.startsWith("Jeton App Check valide")) StatusSuccess
+                if (status.startsWith("Sécurité du compte vérifiée")) StatusSuccess
                 else MaterialTheme.colorScheme.error,
             )
           }
@@ -1386,13 +1305,13 @@ private fun AdminSecurityAndJournalTab(
           ) {
             Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Tester le jeton App Check")
+            Text("Vérifier la sécurité du compte")
           }
         }
       }
     }
 
-    // Firebase Account Status Card
+    // Mon compte
     item {
       val profile = uiState.userProfile
       Card(
@@ -1404,10 +1323,10 @@ private fun AdminSecurityAndJournalTab(
           modifier = Modifier.fillMaxWidth().padding(14.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Text("Session Firebase & vérification", style = MaterialTheme.typography.titleMedium)
+          Text("Mon compte", style = MaterialTheme.typography.titleMedium)
           Text(
             text =
-              "Compte : ${profile?.email.orEmpty()} (${profile?.country.orEmpty()})\nUID : ${uiState.currentUid}",
+              "Adresse e-mail : ${profile?.email.orEmpty()}\nPays : ${profile?.country.orEmpty()}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )

@@ -85,6 +85,7 @@ import com.example.ui.screens.PendingRegistration
 import com.example.ui.screens.PinLockScreen
 import com.example.ui.screens.ProfileLoadErrorScreen
 import com.example.ui.screens.SalesScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.LongrichProTheme
 import com.example.util.Formatters
 import com.example.util.NotificationHelper
@@ -103,6 +104,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object FollowUpsRoute
 @Serializable data class AiAssistantRoute(val initialTab: Int = 0)
 @Serializable data object AdminRoute
+@Serializable data object SettingsRoute
 
 private data class NavItem(
   val label: String,
@@ -512,6 +514,7 @@ private fun MainAppShell(
               onSetupOrChangePin = viewModel::setupOrChangePin,
               onDisablePin = viewModel::disablePin,
               onOpenAdmin = { navigateTo(AdminRoute) },
+              onOpenSettings = { navigateTo(SettingsRoute) },
               onOpenFollowUps = { navigateTo(FollowUpsRoute) },
               onOpenSales = { navigateTo(SalesRoute) },
               onOpenAiAssistant = { navigateTo(AiAssistantRoute(initialTab = 0)) },
@@ -578,7 +581,6 @@ private fun MainAppShell(
               onSaveCategories = viewModel::saveCategories,
               onSaveTemplates = viewModel::saveTemplates,
               onToggleUserActive = viewModel::toggleUserAccountActive,
-              onToggleUserRole = viewModel::toggleUserAdminRole,
               onSetupOrChangePin = viewModel::setupOrChangePin,
               onDisablePin = viewModel::disablePin,
               onRefreshEmailVerification = viewModel::refreshEmailVerification,
@@ -591,6 +593,29 @@ private fun MainAppShell(
               onExportSalesCsv = viewModel::exportSalesCsv,
               onExportCommissionsCsv = viewModel::exportCommissionsCsv,
               onResetAllData = viewModel::resetAllData,
+            )
+          }
+          composable<SettingsRoute> {
+            SettingsScreen(
+              uiState = uiState,
+              securityCheckStatus = appCheckTestStatus,
+              onBack = { navController.popBackStack() },
+              onSyncNow = viewModel::syncCloudNow,
+              onUpdateIdentity = viewModel::updateAccountIdentity,
+              onSetupOrChangePin = viewModel::setupOrChangePin,
+              onDisablePin = viewModel::disablePin,
+              onLockApp = viewModel::lockApp,
+              onRefreshEmailVerification = viewModel::refreshEmailVerification,
+              onResendVerificationEmail = viewModel::resendVerificationEmail,
+              onSendPasswordReset = viewModel::sendCurrentUserPasswordReset,
+              onCheckAccountSecurity = viewModel::testAppCheckToken,
+              onExportBackupJson = viewModel::exportBackupJson,
+              onImportBackupJson = viewModel::importBackupJson,
+              onExportMembersCsv = viewModel::exportMembersCsv,
+              onExportSalesCsv = viewModel::exportSalesCsv,
+              onOpenAdmin = { navigateTo(AdminRoute) },
+              onSignOut = onSignOut,
+              onNotifyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
             )
           }
         }

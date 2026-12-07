@@ -396,7 +396,7 @@ class MainViewModel(
       _isSyncingCloud.value = false
       _cloudSyncStatus.value =
         res.fold(
-          onSuccess = { "Synchronisé avec Cloud Firestore" },
+          onSuccess = { "Données synchronisées" },
           onFailure = { toFrenchFirebaseMessage(it) },
         )
     }
@@ -411,13 +411,52 @@ class MainViewModel(
       _isSyncingCloud.value = false
       res.fold(
         onSuccess = {
-          _cloudSyncStatus.value = "Synchronisé avec Cloud Firestore"
-          _events.emit(UiEvent.ShowMessage("Données synchronisées avec Cloud Firestore."))
+          _cloudSyncStatus.value = "Données synchronisées"
+          _events.emit(UiEvent.ShowMessage("Vos données ont été synchronisées avec succès."))
         },
         onFailure = { err ->
           val msg = toFrenchFirebaseMessage(err)
           _cloudSyncStatus.value = msg
           _events.emit(UiEvent.ShowMessage(msg, isError = true))
+        },
+      )
+    }
+  }
+
+  fun updateAccountIdentity(country: String, firstName: String, lastName: String) {
+    val cleanCountry = country.trim()
+    val cleanFirst = firstName.trim()
+    val cleanLast = lastName.trim()
+    if (cleanCountry.isBlank()) {
+      viewModelScope.launch {
+        _events.emit(UiEvent.ShowMessage("Veuillez saisir votre pays d'activité.", isError = true))
+      }
+      return
+    }
+    if (cleanFirst.isBlank()) {
+      viewModelScope.launch {
+        _events.emit(UiEvent.ShowMessage("Veuillez saisir votre prénom.", isError = true))
+      }
+      return
+    }
+    viewModelScope.launch {
+      val display = listOf(cleanFirst, cleanLast).filter { it.isNotEmpty() }.joinToString(" ")
+      val res =
+        cloudGateway.updateOwnCountryAndIdentity(
+          country = cleanCountry,
+          firstName = cleanFirst,
+          lastName = cleanLast,
+          displayName = display,
+        )
+      res.fold(
+        onSuccess = {
+          val updatedSettings =
+            uiState.value.settings.copy(displayName = display, userCountry = cleanCountry)
+          repository.updateSettings(updatedSettings, "Informations du compte mises à jour")
+          _events.emit(UiEvent.ShowMessage("Vos informations ont été mises à jour."))
+        },
+        onFailure = { err ->
+          _events.emit(UiEvent.ShowMessage(toFrenchFirebaseMessage(err), isError = true))
         },
       )
     }
@@ -503,7 +542,7 @@ class MainViewModel(
       viewModelScope.launch {
         _events.emit(
           UiEvent.ShowMessage(
-            "Configurez un code PIN à 5 chiffres dans Administration > Sécurité pour verrouiller l'application."
+            "Configurez un code PIN à 5 chiffres dans Paramètres > Sécurité du compte pour verrouiller l'application."
           )
         )
       }
@@ -655,45 +694,17 @@ class MainViewModel(
     }
   }
 
-  fun toggleUserAdminRole(target: UserProfile) {
-    if (target.uid == currentUserId && target.role == UserRole.ADMIN) {
-      viewModelScope.launch {
-        _events.emit(
-          UiEvent.ShowMessage(
-            "Vous ne pouvez pas retirer votre propre rôle administrateur depuis l'application.",
-            isError = true,
-          )
-        )
-      }
-      return
-    }
-    viewModelScope.launch {
-      val nextRole = if (target.role == UserRole.ADMIN) UserRole.USER else UserRole.ADMIN
-      val res = cloudGateway.setUserRole(target.uid, nextRole)
-      res.fold(
-        onSuccess = {
-          _events.emit(
-            UiEvent.ShowMessage("${target.displayName} est maintenant ${nextRole.label}.")
-          )
-        },
-        onFailure = { err ->
-          _events.emit(UiEvent.ShowMessage(toFrenchFirebaseMessage(err), isError = true))
-        },
-      )
-    }
-  }
-
   fun testAppCheckToken() {
     viewModelScope.launch {
-      _appCheckTestStatus.value = "Vérification du jeton App Check en cours..."
+      _appCheckTestStatus.value = "Vérification de sécurité en cours..."
       val res = verifyAppCheckToken(appContext, forceRefresh = true)
       _appCheckTestStatus.value =
         res.fold(
-          onSuccess = { token ->
-            "Jeton App Check valide obtenu (${token.take(12)}...)."
+          onSuccess = {
+            "Sécurité du compte vérifiée et active."
           },
           onFailure = { err ->
-            "Échec App Check : ${toFrenchFirebaseMessage(err)}"
+            "Vérification de sécurité échouée : ${toFrenchFirebaseMessage(err)}"
           },
         )
     }
@@ -779,6 +790,13 @@ class MainViewModel(
     }
   }
 
+  private fun safeBusinessError(err: Throwable, fallback: String): String =
+    if (err is IllegalArgumentException && !err.message.isNullOrBlank()) {
+      err.message!!
+    } else {
+      fallback
+    }
+
   fun mergeDuplicateMembers(keepId: Long, duplicateId: Long) {
     viewModelScope.launch {
       val result = repository.mergeDuplicateMembers(keepId, duplicateId)
@@ -788,7 +806,10 @@ class MainViewModel(
         },
         onFailure = { err ->
           _events.emit(
-            UiEvent.ShowMessage(err.message ?: "Impossible de fusionner les doublons.", isError = true)
+            UiEvent.ShowMessage(
+              safeBusinessError(err, "Impossible de fusionner les doublons."),
+              isError = true,
+            )
           )
         },
       )
@@ -882,7 +903,10 @@ class MainViewModel(
         },
         onFailure = { err ->
           _events.emit(
-            UiEvent.ShowMessage(err.message ?: "Erreur lors de la confirmation.", isError = true)
+            UiEvent.ShowMessage(
+              safeBusinessError(err, "Erreur lors de la confirmation."),
+              isError = true,
+            )
           )
         },
       )
@@ -898,7 +922,10 @@ class MainViewModel(
         },
         onFailure = { err ->
           _events.emit(
-            UiEvent.ShowMessage(err.message ?: "Erreur lors de la mise à jour.", isError = true)
+            UiEvent.ShowMessage(
+              safeBusinessError(err, "Erreur lors de la mise à jour."),
+              isError = true,
+            )
           )
         },
       )
@@ -911,7 +938,12 @@ class MainViewModel(
       result.fold(
         onSuccess = { _events.emit(UiEvent.ShowMessage("Vente annulée.")) },
         onFailure = { err ->
-          _events.emit(UiEvent.ShowMessage(err.message ?: "Erreur.", isError = true))
+          _events.emit(
+            UiEvent.ShowMessage(
+              safeBusinessError(err, "Impossible d'annuler la vente."),
+              isError = true,
+            )
+          )
         },
       )
     }
@@ -931,7 +963,10 @@ class MainViewModel(
         onSuccess = { _events.emit(UiEvent.ShowMessage("Demande de retrait enregistrée.")) },
         onFailure = { err ->
           _events.emit(
-            UiEvent.ShowMessage(err.message ?: "Retrait impossible.", isError = true)
+            UiEvent.ShowMessage(
+              safeBusinessError(err, "Retrait impossible."),
+              isError = true,
+            )
           )
         },
       )
@@ -1040,12 +1075,13 @@ class MainViewModel(
           _events.emit(UiEvent.ShowMessage(msg))
         },
         onFailure = { err ->
-          _events.emit(
-            UiEvent.ShowMessage(
-              err.message ?: "Impossible de lire le fichier CSV.",
-              isError = true,
-            )
-          )
+          val cleanMsg =
+            if (err is IllegalArgumentException && !err.message.isNullOrBlank()) {
+              err.message!!
+            } else {
+              "Impossible de lire le fichier CSV."
+            }
+          _events.emit(UiEvent.ShowMessage(cleanMsg, isError = true))
         },
       )
     }

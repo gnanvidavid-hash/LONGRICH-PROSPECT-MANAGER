@@ -168,11 +168,34 @@ class BusinessCalculationsTest {
   }
 
   @Test
-  fun `french error mapper explains app check failures clearly`() {
-    val message =
+  fun `french error mapper hides technical service names and translates errors cleanly`() {
+    val forbiddenTerms =
+      listOf(
+        "Firebase",
+        "Firestore",
+        "App Check",
+        "Play Integrity",
+        "Google Cloud",
+        "gen-lang",
+        "ai-studio",
+        "raw-debug",
+      )
+
+    val appCheckError =
       toFrenchFirebaseMessage(IllegalStateException("Firebase App Check token is invalid."))
-    assertTrue(message.contains("App Check"))
-    assertTrue(message.contains("Debug"))
+    assertTrue(appCheckError.contains("sécurité", ignoreCase = true))
+    forbiddenTerms.forEach { term ->
+      assertFalse("Unexpected leak '$term' in: $appCheckError", appCheckError.contains(term, ignoreCase = true))
+    }
+
+    val genericError =
+      toFrenchFirebaseMessage(
+        RuntimeException("raw-debug Cloud Firestore gen-lang-client-0872058054 exception")
+      )
+    assertTrue(genericError.isNotBlank())
+    forbiddenTerms.forEach { term ->
+      assertFalse("Unexpected leak '$term' in: $genericError", genericError.contains(term, ignoreCase = true))
+    }
   }
 
   @Test

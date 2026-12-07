@@ -74,7 +74,7 @@ class FirestoreCloudGateway(
 
   private fun requireUserId(): String =
     auth.currentUser?.uid
-      ?: throw IllegalStateException("Vous devez être connecté avec Firebase pour accéder aux données.")
+      ?: throw IllegalStateException("Veuillez vous connecter pour accéder à vos données.")
 
   private fun userDoc(uid: String) = db.collection("users").document(uid)
 
@@ -115,7 +115,7 @@ class FirestoreCloudGateway(
     return try {
       val user =
         auth.currentUser
-          ?: return Result.failure(IllegalStateException("Aucun utilisateur Firebase connecté."))
+          ?: return Result.failure(IllegalStateException("Aucune session active détectée."))
       val uid = user.uid
       val ref = userDoc(uid)
       docPath = ref.path
@@ -229,29 +229,6 @@ class FirestoreCloudGateway(
         .update(
           mapOf(
             "active" to active,
-            "updatedAt" to FieldValue.serverTimestamp(),
-          )
-        )
-        .await()
-      Result.success(Unit)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, docPath)
-      Result.failure(e)
-    }
-  }
-
-  suspend fun setUserRole(targetUid: String, role: UserRole): Result<Unit> {
-    val docPath = "users/$targetUid"
-    return try {
-      requireUserId()
-      require(targetUid.isNotBlank())
-      val roleValue = if (role == UserRole.ADMIN) "admin" else "user"
-      userDoc(targetUid)
-        .update(
-          mapOf(
-            "role" to roleValue,
             "updatedAt" to FieldValue.serverTimestamp(),
           )
         )

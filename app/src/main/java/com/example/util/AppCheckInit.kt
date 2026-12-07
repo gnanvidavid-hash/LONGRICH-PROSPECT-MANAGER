@@ -12,7 +12,7 @@ import kotlinx.coroutines.tasks.await
 
 private const val TAG = "AppCheckInit"
 
-// App Check contract keys. Do not rename.
+// App Check contract keys defined by Firebase SDK and test harness. Do not rename.
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
@@ -23,7 +23,6 @@ data class AppCheckDiagnosticInfo(
   val packageName: String,
   val projectId: String,
   val providerName: String,
-  val consoleInstructions: String,
 )
 
 object AppCheckCoordinator {
@@ -56,24 +55,17 @@ object AppCheckCoordinator {
 
         val appCheck = FirebaseAppCheck.getInstance(app)
         if (BuildConfig.DEBUG) {
-          val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
-          if (!debugToken.isNullOrEmpty()) {
-            val persistenceKey = app.persistenceKey
+          // Only persist an explicit test-harness / CI token if supplied in the launch Intent.
+          // Never generate fake tokens or expose debug secrets in user-facing screens.
+          val intentToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.trim()
+          if (!intentToken.isNullOrEmpty()) {
             val prefs =
               appContext.getSharedPreferences(
-                "$DEBUG_STORE_PREFIX$persistenceKey",
+                "$DEBUG_STORE_PREFIX${app.persistenceKey}",
                 Context.MODE_PRIVATE,
               )
-            // Synchronous commit() ensures the debug secret is persisted before provider factory install.
-            prefs.edit().putString(DEBUG_SECRET_KEY, debugToken).commit()
-            Log.d(TAG, "App Check debug secret configured from launch intent.")
-          } else {
-            Log.i(
-              TAG,
-              "Mode DEBUG : aucun jeton intent fourni. Recherchez 'DebugAppCheckProvider' dans Logcat " +
-                "pour copier le Debug Token et l'enregistrer dans Firebase Console > App Check > Apps > " +
-                "${appContext.packageName} > Manage debug tokens.",
-            )
+            // Synchronous commit() guarantees the secret is stored BEFORE provider factory install.
+            prefs.edit().putString(DEBUG_SECRET_KEY, intentToken).commit()
           }
           appCheck.installAppCheckProviderFactory(DebugAppCheckProviderFactory.getInstance())
           Log.d(
@@ -112,6 +104,9 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
 fun getAppCheckDiagnosticInfo(context: Context): AppCheckDiagnosticInfo {
   val appContext = context.applicationContext ?: context
+  if (FirebaseApp.getApps(appContext).isEmpty()) {
+    FirebaseApp.initializeApp(appContext)
+  }
   val app = FirebaseApp.getApps(appContext).firstOrNull()
   val projectId = app?.options?.projectId ?: "gen-lang-client-0872058054"
   val providerName =
@@ -120,47 +115,28 @@ fun getAppCheckDiagnosticInfo(context: Context): AppCheckDiagnosticInfo {
     } else {
       "PlayIntegrityAppCheckProviderFactory (Production)"
     }
-  val instructions =
-    if (BuildConfig.DEBUG) {
-      """
-      1. Lancez l'application en mode Debug et ouvrez Logcat avec le filtre « DebugAppCheckProvider ».
-      2. Copiez le jeton UUID affiché (ex : Enter this debug secret into the allow list...).
-      3. Ouvrez Firebase Console > Projet $projectId > App Check > Applications > ${appContext.packageName}.
-      4. Cliquez sur le menu (⋮) > Manage debug tokens > Ajouter un jeton de débogage et collez l'UUID.
-      5. Redémarrez l'application : le jeton App Check sera automatiquement transmis à Firebase AI et Firestore.
-      """.trimIndent()
-    } else {
-      """
-      1. En production (!BuildConfig.DEBUG), App Check utilise Play Integrity pour ${appContext.packageName}.
-      2. Dans Firebase Console > App Check > Applications > ${appContext.packageName}, sélectionnez Play Integrity.
-      3. Vérifiez que l'empreinte SHA-256 de signature Play App Signing est enregistrée dans Paramètres du projet et liée à Google Play Console.
-      4. Remarque : un APK release installé directement (sideload) hors Play Store échouera à Play Integrity tant qu'il n'est pas distribué via Play Console (utilisez la build Debug + Debug Token pour vos tests locaux).
-      """.trimIndent()
-    }
   return AppCheckDiagnosticInfo(
     isInitialized = AppCheckCoordinator.isConfigured() && app != null,
     isDebugBuild = BuildConfig.DEBUG,
     packageName = appContext.packageName,
     projectId = projectId,
     providerName = providerName,
-    consoleInstructions = instructions,
   )
 }
 
-suspend fun verifyAppCheckToken(context: Context, forceRefresh: Boolean = false): Result<String> {
+suspend fun verifyAppCheckToken(context: Context, forceRefresh: Boolean = false): Result<Unit> {
   return try {
     if (!AppCheckCoordinator.isConfigured()) {
       AppCheckCoordinator.configureOnce(context, null)
     }
     val app =
       FirebaseApp.getApps(context.applicationContext ?: context).firstOrNull()
-        ?: return Result.failure(IllegalStateException("FirebaseApp non initialisé."))
+        ?: return Result.failure(IllegalStateException("Service de sécurité indisponible."))
     val tokenResult = FirebaseAppCheck.getInstance(app).getAppCheckToken(forceRefresh).await()
-    val token = tokenResult.token
-    if (token.isBlank()) {
-      Result.failure(IllegalStateException("Jeton App Check vide."))
+    if (tokenResult.token.isBlank()) {
+      Result.failure(IllegalStateException("Vérification de sécurité indisponible."))
     } else {
-      Result.success(token)
+      Result.success(Unit)
     }
   } catch (e: Exception) {
     Log.e(TAG, "App Check token retrieval failed", e)
