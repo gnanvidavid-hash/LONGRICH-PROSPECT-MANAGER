@@ -254,7 +254,7 @@ private fun AiGeneratorTab(
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (uiState.members.isNotEmpty()) {
           DropdownSelectorField(
-            label = "Prospect / Filleul ciblé (optionnel)",
+            label = "Prospect / Contact ciblé (optionnel)",
             selectedLabel = selectedMember?.name ?: "Aucun (modèle adaptable)",
             options = memberOptions,
             optionLabel = { m ->

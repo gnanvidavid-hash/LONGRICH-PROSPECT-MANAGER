@@ -2,6 +2,7 @@ package com.example.data.ai
 
 import android.content.Context
 import android.util.Log
+import com.example.data.firebase.toFrenchFirebaseMessage
 import com.example.model.AiTaskType
 import com.example.model.InterestType
 import com.example.model.Member
@@ -11,6 +12,7 @@ import com.example.ui.MainUiState
 import com.example.util.BusinessCalculations
 import com.example.util.Formatters
 import com.example.util.configureAppCheck
+import com.example.util.isAppCheckOrIntegrityError
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
@@ -109,7 +111,8 @@ object AiPromptBuilder {
 
     val targetMemberText =
       request.targetMember?.let { m ->
-        "Prospect ciblé : ${m.name} | Statut : ${m.status.label} | Intérêt : ${m.interestType.label} | Pays : ${m.country} | Pack : ${m.packLevel} | Notes : ${m.notes.ifBlank { "aucune" }}"
+        val sysLabel = m.businessSystem.ifBlank { settings.activeBusinessSystem.ifBlank { "Général" } }
+        "Prospect ciblé : ${m.name} | Statut : ${m.status.label} | Intérêt : ${m.interestType.label} | Système : $sysLabel | Pays : ${m.country} | Offre/Pack : ${m.packLevel} | Notes : ${m.notes.ifBlank { "aucune" }}"
       } ?: "Aucun prospect spécifique sélectionné (profil générique à personnaliser)."
 
     val targetProductText =
@@ -181,10 +184,17 @@ object AiPromptBuilder {
         "Aucune précision supplémentaire saisie."
       }
 
+    val activeSystemText =
+      request.targetMember?.businessSystem?.takeIf { it.isNotBlank() }
+        ?: settings.activeBusinessSystem.takeIf { it.isNotBlank() }
+        ?: settings.businessSystems.firstOrNull()
+        ?: "Activité commerciale multi-secteurs"
+
     return """
       $taskDirective
 
       Profil d'intérêt à cibler impérativement : ${interest.label}
+      Entreprise / Système commercial : $activeSystemText
       Nom du conseiller / partenaire : ${settings.displayName}
       $targetMemberText
       $targetProductText
@@ -311,12 +321,8 @@ class FirebaseAiRepository(private val context: Context) : AiRepository {
             rawMsg.contains("Default FirebaseApp is not initialized", ignoreCase = true) ||
               rawMsg.contains("indisponible", ignoreCase = true) ->
               "Service d'assistance temporairement indisponible. Veuillez réessayer plus tard."
-            rawMsg.contains("App Check", ignoreCase = true) || rawMsg.contains("403") ->
-              if (com.example.BuildConfig.DEBUG) {
-                "Accès refusé sur cet appareil de test non autorisé."
-              } else {
-                "Impossible de vérifier l'authenticité de l'application. Assurez-vous d'utiliser une version officielle à jour."
-              }
+            isAppCheckOrIntegrityError(e) || rawMsg.contains("403") ->
+              toFrenchFirebaseMessage(e)
             else ->
               "Impossible de générer la réponse pour le moment. Vérifiez votre connexion Internet et réessayez."
           }

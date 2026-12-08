@@ -19,6 +19,16 @@ data class WalletSummary(
   val availableBalance: Long,
 )
 
+data class BusinessSystemStats(
+  val systemName: String,
+  val totalProspects: Int,
+  val newCount: Int,
+  val contactedCount: Int,
+  val interestedCount: Int,
+  val convertedClientsCount: Int,
+  val pendingFollowUpsCount: Int,
+)
+
 data class DashboardKpis(
   val monthlySalesAmount: Long,
   val monthlyCommissions: Long,
@@ -31,6 +41,12 @@ data class DashboardKpis(
   val deliveredOrdersCount: Int = 0,
   val inactiveProspectsCount: Int = 0,
   val clientsCount: Int = 0,
+  val totalProspectsCount: Int = 0,
+  val newProspectsCount: Int = 0,
+  val contactedProspectsCount: Int = 0,
+  val interestedProspectsCount: Int = 0,
+  val convertedClientsTotalCount: Int = 0,
+  val systemBreakdown: List<BusinessSystemStats> = emptyList(),
 )
 
 data class CommercialReport(
@@ -174,6 +190,44 @@ object BusinessCalculations {
     val deliveredOrdersCount = sales.count { it.deliveryStatus == DeliveryStatus.LIVREE }
     val inactiveProspectsCount = findInactiveProspects(members, sales, followUps, nowMillis).size
 
+    val newProspectsCount = members.count { it.status == MemberStatus.NOUVEAU }
+    val contactedProspectsCount = members.count { it.status == MemberStatus.CONTACTE }
+    val interestedProspectsCount =
+      members.count {
+        it.status == MemberStatus.INTERESSE || it.status == MemberStatus.EN_DISCUSSION
+      }
+    val convertedClientsTotalCount = maxOf(activeMembersCount, clients.size)
+
+    val pendingFollowUpsByMemberId =
+      followUps.filter { !it.isDone && it.memberId != null }.groupBy { it.memberId!! }
+    val systemBreakdown =
+      members
+        .groupBy { m -> m.businessSystem.trim().ifBlank { "Général / Non classé" } }
+        .entries
+        .map { (sysName, groupMembers) ->
+          val pendingForSystem =
+            groupMembers.sumOf { m -> pendingFollowUpsByMemberId[m.id]?.size ?: 0 }
+          BusinessSystemStats(
+            systemName = sysName,
+            totalProspects = groupMembers.size,
+            newCount = groupMembers.count { it.status == MemberStatus.NOUVEAU },
+            contactedCount = groupMembers.count { it.status == MemberStatus.CONTACTE },
+            interestedCount =
+              groupMembers.count {
+                it.status == MemberStatus.INTERESSE || it.status == MemberStatus.EN_DISCUSSION
+              },
+            convertedClientsCount =
+              groupMembers.count {
+                it.status == MemberStatus.CLIENT || it.status == MemberStatus.PARTENAIRE
+              },
+            pendingFollowUpsCount = pendingForSystem,
+          )
+        }
+        .sortedWith(
+          compareByDescending<BusinessSystemStats> { it.totalProspects }
+            .thenBy { it.systemName.lowercase() }
+        )
+
     return DashboardKpis(
       monthlySalesAmount = monthlySalesAmount,
       monthlyCommissions = monthlyCommissions,
@@ -186,6 +240,12 @@ object BusinessCalculations {
       deliveredOrdersCount = deliveredOrdersCount,
       inactiveProspectsCount = inactiveProspectsCount,
       clientsCount = clients.size,
+      totalProspectsCount = members.size,
+      newProspectsCount = newProspectsCount,
+      contactedProspectsCount = contactedProspectsCount,
+      interestedProspectsCount = interestedProspectsCount,
+      convertedClientsTotalCount = convertedClientsTotalCount,
+      systemBreakdown = systemBreakdown,
     )
   }
 
@@ -303,7 +363,9 @@ object BusinessCalculations {
   fun buildMembersCsv(members: List<Member>): String {
     val memberById = members.associateBy { it.id }
     val sb = StringBuilder("\uFEFF")
-    sb.appendLine("ID;Nom;Téléphone WhatsApp;Pays;Statut;Intérêt;Pack Longrich;Date d'inscription;Parrain;Notes")
+    sb.appendLine(
+      "ID;Nom;Téléphone WhatsApp;Pays;Statut;Intérêt;Système commercial;Offre / Pack;Date d'inscription;Parrain;Notes"
+    )
     members.forEach { m ->
       val sponsorName = m.sponsorId?.let { memberById[it]?.name } ?: ""
       sb.appendLine(
@@ -314,6 +376,7 @@ object BusinessCalculations {
           m.country,
           m.status.label,
           m.interestType.label,
+          m.businessSystem,
           m.packLevel,
           Formatters.formatDate(m.registrationDate),
           sponsorName,
@@ -505,7 +568,9 @@ object BusinessCalculations {
           h == "pays" || h == "country" -> colMap["country"] = idx
           h == "statut" || h == "status" -> colMap["status"] = idx
           h.contains("interet") || h.contains("interest") -> colMap["interest"] = idx
-          h.contains("pack") -> colMap["pack"] = idx
+          h.contains("system") || h.contains("entreprise") || h.contains("business") || h.contains("secteur") ->
+            colMap["businessSystem"] = idx
+          h.contains("pack") || h.contains("offre") -> colMap["pack"] = idx
           h.contains("note") -> colMap["notes"] = idx
         }
       }
@@ -521,8 +586,7 @@ object BusinessCalculations {
         return if (idx in row.indices) row[idx].trim() else ""
       }
 
-      // Support both exported CSV (ID;Nom;Téléphone;Pays;Statut;Intérêt;Pack;Date;Parrain;Notes)
-      // and simple CSV (Nom;Téléphone;Pays;Statut;Notes)
+      // Support exported CSV (with or without Système commercial) and simple 5-column CSV
       val name =
         if (hasHeader) cell("name", 0)
         else row.getOrNull(0)?.trim().orEmpty()
@@ -545,6 +609,7 @@ object BusinessCalculations {
           interestRaw.contains("opportun") -> InterestType.OPPORTUNITE
           else -> InterestType.PRODUITS
         }
+      val businessSystem = cell("businessSystem", -1).take(80)
       val pack = cell("pack", -1).ifBlank { defaultPack }
       val notes = cell("notes", 4)
 
@@ -559,6 +624,7 @@ object BusinessCalculations {
           notes = notes,
           interestType = interest,
           lastActivityAt = nowMillis,
+          businessSystem = businessSystem,
         )
       )
     }

@@ -69,12 +69,19 @@ fun MemberFormDialog(
   countries: List<String>,
   packs: List<MembershipPack>,
   allMembers: List<Member>,
+  businessSystems: List<String> = emptyList(),
+  defaultBusinessSystem: String = "",
   onDismiss: () -> Unit,
   onSave: (Member) -> Unit,
 ) {
   var name by remember { mutableStateOf(initial?.name ?: "") }
   var phone by remember { mutableStateOf(initial?.whatsappPhone ?: "") }
   var country by remember { mutableStateOf(initial?.country ?: countries.firstOrNull() ?: "Côte d'Ivoire") }
+  var businessSystem by remember {
+    mutableStateOf(
+      initial?.businessSystem?.takeIf { it.isNotBlank() } ?: defaultBusinessSystem
+    )
+  }
   var status by remember { mutableStateOf(initial?.status ?: MemberStatus.NOUVEAU) }
   var interestType by remember { mutableStateOf(initial?.interestType ?: InterestType.PRODUITS) }
   var packLevel by remember { mutableStateOf(initial?.packLevel ?: packs.firstOrNull()?.name ?: "Étudiant") }
@@ -110,6 +117,7 @@ fun MemberFormDialog(
               status = status,
               packLevel = packLevel,
               registrationDate = registrationDate,
+              businessSystem = businessSystem.trim().take(80),
             ),
           allMembers = allMembers,
         )
@@ -202,8 +210,30 @@ fun MemberFormDialog(
           onOptionSelected = { country = it },
           testTag = "member_country_select",
         )
+        OutlinedTextField(
+          value = businessSystem,
+          onValueChange = { businessSystem = it },
+          label = { Text("Entreprise / Système commercial") },
+          placeholder = { Text("Ex : Longrich, Tasly, NOE, Immobilier...") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("member_business_system_input"),
+        )
+        if (businessSystems.isNotEmpty()) {
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            businessSystems.forEach { sys ->
+              FilterChip(
+                selected = businessSystem.equals(sys, ignoreCase = true),
+                onClick = { businessSystem = sys },
+                label = { Text(sys) },
+              )
+            }
+          }
+        }
         DropdownSelectorField(
-          label = "Niveau / Pack Longrich",
+          label = "Offre / Niveau / Pack",
           selectedLabel = packLevel,
           options = packs.map { it.name }.ifEmpty { listOf("Étudiant") },
           optionLabel = { it },
@@ -265,6 +295,7 @@ fun MemberFormDialog(
               notes = notes.trim(),
               interestType = interestType,
               lastActivityAt = System.currentTimeMillis(),
+              businessSystem = businessSystem.trim().take(80),
             )
           )
         },

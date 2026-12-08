@@ -203,4 +203,177 @@ class ExampleRobolectricTest {
       assertTrue("Code $code mapped to '$mapped'", mapped.contains(expectedFragment, ignoreCase = true))
     }
   }
+
+  @Test
+  fun `room migration 3 to 4 preserves existing members and sets default empty businessSystem`() = runBlocking {
+    val dbFile = context.getDatabasePath("migration_test_3_4.db")
+    dbFile.delete()
+    val helperDb =
+      android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null).apply {
+        execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS members (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            name TEXT NOT NULL,
+            whatsappPhone TEXT NOT NULL,
+            country TEXT NOT NULL,
+            status TEXT NOT NULL,
+            packLevel TEXT NOT NULL,
+            registrationDate INTEGER NOT NULL,
+            sponsorId INTEGER,
+            notes TEXT NOT NULL,
+            interestType TEXT NOT NULL,
+            lastActivityAt INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+        execSQL(
+          """
+          INSERT INTO members (id, name, whatsappPhone, country, status, packLevel, registrationDate, sponsorId, notes, interestType, lastActivityAt)
+          VALUES (1, 'Aminata', '22507010203', 'Côte d''Ivoire', 'NOUVEAU', 'Standard', 1750000000000, NULL, 'Note', 'PRODUITS', 1750000000000)
+          """.trimIndent()
+        )
+        execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS clients (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            memberId INTEGER,
+            name TEXT NOT NULL,
+            whatsappPhone TEXT NOT NULL,
+            country TEXT NOT NULL,
+            interestType TEXT NOT NULL,
+            createdAt INTEGER NOT NULL,
+            totalOrders INTEGER NOT NULL,
+            totalSpent INTEGER NOT NULL,
+            notes TEXT NOT NULL
+          )
+          """.trimIndent()
+        )
+        execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS member_interactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            memberId INTEGER NOT NULL,
+            timestamp INTEGER NOT NULL,
+            channel TEXT NOT NULL,
+            summary TEXT NOT NULL
+          )
+          """.trimIndent()
+        )
+        execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS products (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            partnerPrice INTEGER NOT NULL,
+            sellingPrice INTEGER NOT NULL,
+            photoUri TEXT
+          )
+          """.trimIndent()
+        )
+        execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS sales (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            memberId INTEGER,
+            clientName TEXT NOT NULL,
+            productId INTEGER,
+            productName TEXT NOT NULL,
+            quantity INTEGER NOT NULL,
+            partnerUnitPrice INTEGER NOT NULL,
+            sellingUnitPrice INTEGER NOT NULL,
+            saleDate INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            creditedCommission INTEGER NOT NULL,
+            creditedCashback INTEGER NOT NULL,
+            deliveryStatus TEXT NOT NULL,
+            deliveredAt INTEGER
+          )
+          """.trimIndent()
+        )
+        execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS withdrawals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            amount INTEGER NOT NULL,
+            requestDate INTEGER NOT NULL,
+            note TEXT NOT NULL
+          )
+          """.trimIndent()
+        )
+        execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS follow_ups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            memberId INTEGER,
+            clientName TEXT NOT NULL,
+            whatsappPhone TEXT NOT NULL,
+            dueDate INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            productName TEXT NOT NULL,
+            amount INTEGER,
+            message TEXT NOT NULL,
+            isDone INTEGER NOT NULL,
+            completedAt INTEGER
+          )
+          """.trimIndent()
+        )
+        execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS activity_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            timestamp INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            details TEXT NOT NULL
+          )
+          """.trimIndent()
+        )
+        version = 3
+        close()
+      }
+
+    val migratedDb =
+      Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
+        .addMigrations(AppDatabase.MIGRATION_3_4)
+        .allowMainThreadQueries()
+        .build()
+    try {
+      val list = migratedDb.memberDao().observeAll().first()
+      assertEquals(1, list.size)
+      assertEquals("Aminata", list.first().name)
+      assertEquals("", list.first().businessSystem)
+    } finally {
+      migratedDb.close()
+      dbFile.delete()
+    }
+  }
+
+  @Test
+  fun `multi-system settings management supports add, switch, rename, and delete`() = runBlocking {
+    val prefs = PreferencesStore(context)
+    val repo = LocalBusinessRepository(database = db, preferencesStore = prefs, cloudGateway = null)
+
+    repo.addBusinessSystem("Immobilier")
+    repo.setActiveBusinessSystem("Immobilier")
+    repo.addBusinessSystem("Services")
+    repo.setActiveBusinessSystem("Immobilier")
+    var settings = repo.settings.first()
+    assertEquals("Immobilier", settings.activeBusinessSystem)
+    assertTrue(settings.businessSystems.contains("Immobilier"))
+    assertTrue(settings.businessSystems.contains("Services"))
+
+    repo.renameBusinessSystem("Immobilier", "Immobilier Pro")
+    settings = repo.settings.first()
+    assertEquals("Immobilier Pro", settings.activeBusinessSystem)
+    assertFalse(settings.businessSystems.contains("Immobilier"))
+
+    repo.deleteBusinessSystem("Immobilier Pro")
+    settings = repo.settings.first()
+    assertFalse(settings.businessSystems.contains("Immobilier Pro"))
+    assertEquals("Services", settings.activeBusinessSystem)
+
+    val sha = com.example.util.computeSigningSha256(context)
+    assertTrue(sha.isNotBlank())
+  }
 }

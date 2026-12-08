@@ -51,6 +51,7 @@ interface BusinessDataSource {
     uid: String,
     countryHint: String,
     displayNameHint: String,
+    businessSystemHint: String = "",
   ): Result<Unit>
 
   suspend fun clearWorkspaceOnSignOut()
@@ -62,6 +63,10 @@ interface BusinessDataSource {
   suspend fun setAppLocked(locked: Boolean)
 
   suspend fun updateSettings(settings: AppSettings, logMessage: String? = null)
+  suspend fun addBusinessSystem(name: String)
+  suspend fun renameBusinessSystem(oldName: String, newName: String)
+  suspend fun deleteBusinessSystem(name: String)
+  suspend fun setActiveBusinessSystem(name: String)
   suspend fun updateCountries(countries: List<String>)
   suspend fun updatePacks(packs: List<MembershipPack>)
   suspend fun updateCategories(categories: List<String>)

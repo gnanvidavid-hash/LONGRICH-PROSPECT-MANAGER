@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,9 +22,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.BusinessCenter
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -39,11 +46,13 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -57,14 +66,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.R
 import com.example.ui.MainUiState
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusSuccess
@@ -78,7 +92,11 @@ fun SettingsScreen(
   securityCheckStatus: String?,
   onBack: () -> Unit,
   onSyncNow: () -> Unit,
-  onUpdateIdentity: (country: String, firstName: String, lastName: String) -> Unit,
+  onUpdateIdentity: (country: String, firstName: String, lastName: String, businessSystem: String) -> Unit,
+  onAddBusinessSystem: (String) -> Unit = {},
+  onRenameBusinessSystem: (String, String) -> Unit = { _, _ -> },
+  onDeleteBusinessSystem: (String) -> Unit = {},
+  onSelectBusinessSystem: (String) -> Unit = {},
   onSetupOrChangePin: (String, String) -> Unit,
   onDisablePin: () -> Unit,
   onLockApp: () -> Unit,
@@ -86,6 +104,7 @@ fun SettingsScreen(
   onResendVerificationEmail: () -> Unit,
   onSendPasswordReset: () -> Unit,
   onCheckAccountSecurity: () -> Unit,
+  onOpenDeveloperDiagnostic: () -> Unit = {},
   onExportBackupJson: suspend () -> String,
   onImportBackupJson: (String) -> Unit,
   onExportMembersCsv: suspend () -> String,
@@ -102,12 +121,26 @@ fun SettingsScreen(
   var firstName by rememberSaveable { mutableStateOf(profile?.firstName.orEmpty()) }
   var lastName by rememberSaveable { mutableStateOf(profile?.lastName.orEmpty()) }
   var country by rememberSaveable { mutableStateOf(profile?.country.orEmpty()) }
+  var businessSystem by rememberSaveable {
+    mutableStateOf(
+      profile?.businessSystem.orEmpty().ifBlank { uiState.settings.activeBusinessSystem }
+    )
+  }
 
-  LaunchedEffect(profile?.firstName, profile?.lastName, profile?.country) {
+  var showAddSystemDialog by remember { mutableStateOf(false) }
+  var newSystemInput by remember { mutableStateOf("") }
+  var renameTargetSystem by remember { mutableStateOf<String?>(null) }
+  var renameSystemInput by remember { mutableStateOf("") }
+  var deleteTargetSystem by remember { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(profile?.firstName, profile?.lastName, profile?.country, profile?.businessSystem, uiState.settings.activeBusinessSystem) {
     if (profile != null) {
       if (firstName.isBlank()) firstName = profile.firstName
       if (lastName.isBlank()) lastName = profile.lastName
       if (country.isBlank()) country = profile.country
+      if (businessSystem.isBlank()) {
+        businessSystem = profile.businessSystem.ifBlank { uiState.settings.activeBusinessSystem }
+      }
     }
   }
 
@@ -204,6 +237,7 @@ fun SettingsScreen(
               listOf(
                 profile?.email?.takeIf { it.isNotBlank() },
                 profile?.country?.takeIf { it.isNotBlank() },
+                uiState.settings.activeBusinessSystem.takeIf { it.isNotBlank() },
               ).filterNotNull().joinToString(" • ").ifBlank { "Compte actif" },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -286,6 +320,17 @@ fun SettingsScreen(
             Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text("Vérifier la sécurité du compte")
+          }
+
+          if (BuildConfig.DEBUG || uiState.isAdminUser) {
+            OutlinedButton(
+              onClick = onOpenDeveloperDiagnostic,
+              modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("settings_diagnostic_btn"),
+            ) {
+              Icon(Icons.Filled.BugReport, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("Diagnostic App Check & SHA-256")
+            }
           }
 
           OutlinedButton(
@@ -439,11 +484,127 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth().testTag("settings_country_input"),
           )
 
+          OutlinedTextField(
+            value = businessSystem,
+            onValueChange = { businessSystem = it },
+            label = { Text("Entreprise ou système commercial (optionnel)") },
+            placeholder = { Text("Ex : Longrich, Tasly, NOE, Immobilier, Services...") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("settings_business_system_input"),
+          )
+
           Button(
-            onClick = { onUpdateIdentity(country, firstName, lastName) },
+            onClick = { onUpdateIdentity(country, firstName, lastName, businessSystem) },
             modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("settings_save_identity_btn"),
           ) {
             Text("Enregistrer mes informations")
+          }
+
+          HorizontalDivider()
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.BusinessCenter,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "Mes systèmes commerciaux (${uiState.settings.businessSystems.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+            TextButton(
+              onClick = {
+                newSystemInput = ""
+                showAddSystemDialog = true
+              },
+              modifier = Modifier.testTag("settings_add_system_btn"),
+            ) {
+              Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Ajouter")
+            }
+          }
+
+          if (uiState.settings.businessSystems.isEmpty()) {
+            Text(
+              text = "Aucun système enregistré. Ajoutez vos entreprises, réseaux ou secteurs d'activité pour classer vos prospects.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              uiState.settings.businessSystems.forEach { sysName ->
+                val isActive = sysName.equals(uiState.settings.activeBusinessSystem, ignoreCase = true)
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color =
+                    if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                  border =
+                    if (isActive) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                    else null,
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                  ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        text = sysName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                      )
+                      if (isActive) {
+                        Text(
+                          text = "Système actif par défaut",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.primary,
+                        )
+                      }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                      if (!isActive) {
+                        IconButton(onClick = { onSelectBusinessSystem(sysName) }) {
+                          Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = "Définir comme système actif",
+                            tint = MaterialTheme.colorScheme.primary,
+                          )
+                        }
+                      }
+                      IconButton(
+                        onClick = {
+                          renameTargetSystem = sysName
+                          renameSystemInput = sysName
+                        }
+                      ) {
+                        Icon(imageVector = Icons.Filled.Edit, contentDescription = "Renommer")
+                      }
+                      IconButton(onClick = { deleteTargetSystem = sysName }) {
+                        Icon(
+                          imageVector = Icons.Filled.Delete,
+                          contentDescription = "Retirer",
+                          tint = MaterialTheme.colorScheme.error,
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
 
           Row(
@@ -562,19 +723,109 @@ fun SettingsScreen(
           title = "À propos de PROSPECT MANAGER",
           icon = Icons.Filled.Info,
         ) {
-          Text(
-            text = "PROSPECT MANAGER • Version ${BuildConfig.VERSION_NAME}",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-          )
-          Text(
-            text = "Votre espace professionnel de gestion des prospects, filleuls, ventes, relances et rapports commerciaux.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Image(
+              painter = painterResource(id = R.drawable.img_prospect_logo_1796762938895),
+              contentDescription = "Logo Prospect Manager",
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "PROSPECT MANAGER • Version ${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Text(
+                text = "Votre espace professionnel multi-secteurs de gestion des prospects, clients, systèmes commerciaux, ventes, relances et rapports.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
         }
       }
     }
+  }
+
+  if (showAddSystemDialog) {
+    AlertDialog(
+      onDismissRequest = { showAddSystemDialog = false },
+      title = { Text("Nouveau système commercial") },
+      text = {
+        OutlinedTextField(
+          value = newSystemInput,
+          onValueChange = { newSystemInput = it },
+          label = { Text("Nom de l'entreprise ou du secteur") },
+          placeholder = { Text("Ex : Longrich, Tasly, NOE, Immobilier...") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("settings_system_input"),
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (newSystemInput.isNotBlank()) {
+              onAddBusinessSystem(newSystemInput.trim())
+              showAddSystemDialog = false
+            }
+          },
+          enabled = newSystemInput.isNotBlank(),
+        ) {
+          Text("Ajouter")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showAddSystemDialog = false }) { Text("Annuler") }
+      },
+    )
+  }
+
+  renameTargetSystem?.let { oldName ->
+    AlertDialog(
+      onDismissRequest = { renameTargetSystem = null },
+      title = { Text("Renommer le système") },
+      text = {
+        OutlinedTextField(
+          value = renameSystemInput,
+          onValueChange = { renameSystemInput = it },
+          label = { Text("Nouveau nom") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (renameSystemInput.isNotBlank()) {
+              onRenameBusinessSystem(oldName, renameSystemInput.trim())
+              renameTargetSystem = null
+            }
+          },
+          enabled = renameSystemInput.isNotBlank(),
+        ) {
+          Text("Enregistrer")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { renameTargetSystem = null }) { Text("Annuler") }
+      },
+    )
+  }
+
+  deleteTargetSystem?.let { targetSys ->
+    ConfirmDeleteDialog(
+      title = "Retirer ce système ?",
+      message = "Retirer « $targetSys » de votre liste ? Vos prospects existants seront conservés.",
+      onConfirm = {
+        onDeleteBusinessSystem(targetSys)
+        deleteTargetSystem = null
+      },
+      onDismiss = { deleteTargetSystem = null },
+    )
   }
 
   pendingImportJson?.let { raw ->

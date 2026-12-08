@@ -498,7 +498,7 @@ class PreferencesStore(private val context: Context) {
           title = "Nouvelle commande",
           reason = ReminderReason.NOUVELLE_COMMANDE,
           body =
-            "Bonjour {nom} ! Vos produits Longrich ({produit}) arrivent sûrement à terme. Souhaitez-vous que je vous prépare une nouvelle commande ?",
+            "Bonjour {nom} ! Vos produits ({produit}) arrivent sûrement à terme. Souhaitez-vous que je vous prépare une nouvelle commande ?",
         ),
         MessageTemplate(
           id = "tpl_suivi",
@@ -512,7 +512,7 @@ class PreferencesStore(private val context: Context) {
           title = "Vœux d'anniversaire",
           reason = ReminderReason.ANNIVERSAIRE,
           body =
-            "Joyeux anniversaire {nom} ! Je vous souhaite une excellente santé, beaucoup de joie et plein de succès avec Longrich.",
+            "Joyeux anniversaire {nom} ! Je vous souhaite une excellente santé, beaucoup de joie et plein de succès dans votre activité.",
         ),
       )
   }

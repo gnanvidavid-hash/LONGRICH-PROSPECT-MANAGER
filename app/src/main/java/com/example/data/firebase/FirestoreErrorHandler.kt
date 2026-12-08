@@ -90,7 +90,7 @@ fun toFrenchFirebaseMessage(exception: Throwable): String {
         "Adresse e-mail invalide. Vérifiez le format (ex : nom@domaine.com)."
       "ERROR_WRONG_PASSWORD",
       "ERROR_INVALID_CREDENTIAL" ->
-        "E-mail ou mot de passe incorrect."
+        "E-mail ou mot de passe incorrect. Si ce compte n'existe pas encore ou utilise Google, créez un compte ou utilisez « Mot de passe oublié ? »."
       "ERROR_USER_NOT_FOUND" ->
         "Aucun compte trouvé pour cette adresse e-mail."
       "ERROR_EMAIL_ALREADY_IN_USE" ->
@@ -122,11 +122,16 @@ fun toFrenchFirebaseMessage(exception: Throwable): String {
   }
 
   val raw = causes.firstNotNullOfOrNull { it.message?.takeIf(String::isNotBlank) }.orEmpty()
-  if (raw.contains("App Check", ignoreCase = true) || raw.contains("integrity", ignoreCase = true)) {
+  if (
+    raw.contains("App Check", ignoreCase = true) ||
+      raw.contains("AppCheck", ignoreCase = true) ||
+      raw.contains("integrity", ignoreCase = true) ||
+      raw.contains("attestation", ignoreCase = true)
+  ) {
     return if (com.example.BuildConfig.DEBUG) {
-      "Vérification de sécurité refusée sur cet appareil de test non autorisé."
+      "Vérification de sécurité refusée sur cet appareil de test non autorisé. Ouvrez le diagnostic développeur pour copier et enregistrer le jeton de cet appareil."
     } else {
-      "Impossible de vérifier la sécurité et l'authenticité de l'application. Assurez-vous d'utiliser une version officielle à jour."
+      "Impossible de vérifier la sécurité et l'authenticité de l'application. Assurez-vous d'utiliser une version officielle à jour et une connexion Internet active."
     }
   }
 

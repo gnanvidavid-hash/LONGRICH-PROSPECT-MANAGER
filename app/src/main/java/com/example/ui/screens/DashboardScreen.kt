@@ -32,10 +32,12 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
@@ -43,12 +45,15 @@ import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonSearch
+import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -95,6 +100,7 @@ import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.WhatsAppGreen
+import com.example.util.BusinessSystemStats
 import com.example.util.Formatters
 import com.example.util.NotificationHelper
 
@@ -167,9 +173,11 @@ fun DashboardScreen(
           )
           val countrySegment =
             uiState.userProfile?.country?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+          val systemSegment =
+            settings.activeBusinessSystem.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
           Text(
             text =
-              "Tableau de bord$countrySegment • ${Formatters.formatDate(System.currentTimeMillis())}",
+              "Tableau de bord$countrySegment$systemSegment • ${Formatters.formatDate(System.currentTimeMillis())}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -358,6 +366,53 @@ fun DashboardScreen(
               ) {
                 Text("Renvoyer", maxLines = 1)
               }
+            }
+          }
+        }
+      }
+    }
+
+    // Quick PIN setup prompt when connected without a 5-digit PIN yet
+    if (!uiState.hasPin) {
+      item {
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+          modifier = Modifier.fillMaxWidth().testTag("dashboard_pin_setup_banner"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Pin,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Déverrouillage rapide par code PIN",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Text(
+                text =
+                  "Définissez votre code PIN à 5 chiffres pour rouvrir l'application sans ressaisir votre mot de passe.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Button(
+              onClick = {
+                newPinInput = ""
+                confirmPinInput = ""
+                showPinConfigDialog = true
+              },
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("dashboard_pin_setup_cta"),
+            ) {
+              Text("Configurer")
             }
           }
         }
@@ -553,12 +608,12 @@ fun DashboardScreen(
               horizontalArrangement = Arrangement.SpaceBetween,
             ) {
               Text(
-                text = "Nouveaux filleuls",
+                text = "Conversions du mois",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f),
               )
               Text(
-                text = "${kpis.monthlyNewRecruits} / ${settings.monthlyRecruitsGoal} filleuls",
+                text = "${kpis.monthlyNewRecruits} / ${settings.monthlyRecruitsGoal}",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onPrimary,
               )
@@ -599,7 +654,7 @@ fun DashboardScreen(
               tint = MaterialTheme.colorScheme.secondary,
             ),
             KpiCardData(
-              title = "Filleuls actifs",
+              title = "Clients & Partenaires",
               value = "${kpis.activeMembersCount}",
               icon = Icons.Filled.Groups,
               tint = StatusInfo,
@@ -632,6 +687,87 @@ fun DashboardScreen(
             }
           }
         }
+      }
+    }
+
+    // Pipeline multi-secteurs KPI section
+    item {
+      Text(
+        text = "Pipeline de prospection",
+        style = MaterialTheme.typography.titleLarge,
+        modifier = Modifier.testTag("dashboard_pipeline_header"),
+      )
+      Spacer(modifier = Modifier.height(10.dp))
+      BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth >= 600.dp) 3 else 2
+        val pipelineCards =
+          listOf(
+            KpiCardData(
+              title = "Total prospects",
+              value = "${kpis.totalProspectsCount}",
+              icon = Icons.Filled.Groups,
+              tint = MaterialTheme.colorScheme.primary,
+            ),
+            KpiCardData(
+              title = "Nouveaux",
+              value = "${kpis.newProspectsCount}",
+              icon = Icons.Filled.PersonAdd,
+              tint = StatusInfo,
+            ),
+            KpiCardData(
+              title = "Contactés",
+              value = "${kpis.contactedProspectsCount}",
+              icon = Icons.Filled.PhoneInTalk,
+              tint = MaterialTheme.colorScheme.secondary,
+            ),
+            KpiCardData(
+              title = "Intéressés",
+              value = "${kpis.interestedProspectsCount}",
+              icon = Icons.Filled.ThumbUp,
+              tint = StatusWarning,
+            ),
+            KpiCardData(
+              title = "Clients convertis",
+              value = "${kpis.convertedClientsTotalCount}",
+              icon = Icons.Filled.HowToReg,
+              tint = StatusSuccess,
+            ),
+            KpiCardData(
+              title = "Relances à effectuer",
+              value = "${kpis.dueTodayOrOverdueCount}",
+              icon = Icons.Filled.NotificationsActive,
+              tint = if (kpis.dueTodayOrOverdueCount > 0) StatusDanger else MaterialTheme.colorScheme.tertiary,
+            ),
+          )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          pipelineCards.chunked(columns).forEach { rowItems ->
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              rowItems.forEach { item ->
+                KpiCard(data = item, modifier = Modifier.weight(1f))
+              }
+              if (rowItems.size < columns) {
+                repeat(columns - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Breakdown by commercial system
+    if (kpis.systemBreakdown.isNotEmpty()) {
+      item {
+        Text(
+          text = "Résultats par système commercial",
+          style = MaterialTheme.typography.titleLarge,
+          modifier = Modifier.testTag("dashboard_systems_header"),
+        )
+      }
+      items(kpis.systemBreakdown, key = { "sys_${it.systemName}" }) { sysStats ->
+        BusinessSystemBreakdownCard(stats = sysStats)
       }
     }
 
@@ -898,3 +1034,77 @@ private fun DashboardReminderCard(
     }
   }
 }
+
+@Composable
+private fun BusinessSystemBreakdownCard(stats: BusinessSystemStats) {
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.BusinessCenter,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+          )
+          Text(
+            text = stats.systemName,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        StatusPill(
+          text = "${stats.totalProspects} prospect(s)",
+          containerColor = MaterialTheme.colorScheme.primaryContainer,
+          contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        SystemMiniStat("Nouveaux", stats.newCount)
+        SystemMiniStat("Contactés", stats.contactedCount)
+        SystemMiniStat("Intéressés", stats.interestedCount)
+        SystemMiniStat("Convertis", stats.convertedClientsCount, highlight = true)
+        SystemMiniStat("Relances", stats.pendingFollowUpsCount)
+      }
+    }
+  }
+}
+
+@Composable
+private fun SystemMiniStat(label: String, count: Int, highlight: Boolean = false) {
+  Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Text(
+      text = count.toString(),
+      style = MaterialTheme.typography.titleSmall,
+      fontWeight = FontWeight.Bold,
+      color = if (highlight) StatusSuccess else MaterialTheme.colorScheme.onSurface,
+    )
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+    )
+  }
+}
+

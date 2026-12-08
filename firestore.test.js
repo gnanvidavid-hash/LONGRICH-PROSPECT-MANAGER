@@ -451,3 +451,203 @@ test("active user CRUD, partial updates, sales terminal state lock, and list que
     })
   );
 });
+
+test("multi-sector businessSystem and businessSystems work on create/update while enforcing validation and preventing privilege escalation", async () => {
+  const charlieDb = testEnv.authenticatedContext("charlie", { email: "charlie@example.com" }).firestore();
+
+  // Registration WITH optional businessSystem and businessSystems succeeds
+  await assertSucceeds(
+    charlieDb.doc("users/charlie").set(
+      validUserProfile("charlie", {
+        businessSystem: "Immobilier",
+        businessSystems: ["Immobilier", "Services"],
+      })
+    )
+  );
+
+  // Updating businessSystem and businessSystems as owner succeeds
+  await assertSucceeds(
+    charlieDb.doc("users/charlie").update({
+      businessSystem: "Services",
+      businessSystems: ["Services", "Longrich"],
+      updatedAt: validTimestamp(),
+    })
+  );
+
+  // Attempting to escalate role alongside a businessSystems update STILL fails
+  await assertFails(
+    charlieDb.doc("users/charlie").update({
+      businessSystem: "Longrich",
+      role: "admin",
+      updatedAt: validTimestamp(),
+    })
+  );
+
+  // Invalid type or > 80 chars in businessSystem fails
+  await assertFails(
+    charlieDb.doc("users/charlie").update({
+      businessSystem: 12345,
+      updatedAt: validTimestamp(),
+    })
+  );
+  await assertFails(
+    charlieDb.doc("users/charlie").update({
+      businessSystem: "X".repeat(81),
+      updatedAt: validTimestamp(),
+    })
+  );
+
+  // WorkspaceConfig WITH activeBusinessSystem & businessSystems succeeds and supports partial update
+  await assertSucceeds(
+    charlieDb.doc("users/charlie/config/workspace").set(
+      validWorkspaceConfig("charlie", {
+        activeBusinessSystem: "Immobilier",
+        businessSystems: ["Immobilier", "Services"],
+      })
+    )
+  );
+  await assertSucceeds(
+    charlieDb.doc("users/charlie/config/workspace").update({
+      activeBusinessSystem: "Services",
+      businessSystems: ["Services", "Tasly"],
+      updatedAt: validTimestamp(),
+    })
+  );
+
+  // WorkspaceConfig invalid type for activeBusinessSystem fails
+  await assertFails(
+    charlieDb.doc("users/charlie/config/workspace").update({
+      activeBusinessSystem: { bad: true },
+      updatedAt: validTimestamp(),
+    })
+  );
+
+  // Member WITH businessSystem succeeds and supports update
+  await assertSucceeds(
+    charlieDb.doc("users/charlie/members/m_10").set(
+      validMember("charlie", 10, {
+        businessSystem: "Immobilier",
+      })
+    )
+  );
+  await assertSucceeds(
+    charlieDb.doc("users/charlie/members/m_10").update({
+      businessSystem: "Services",
+      updatedAt: validTimestamp(),
+    })
+  );
+
+  // Member with > 80 chars in businessSystem fails
+  await assertFails(
+    charlieDb.doc("users/charlie/members/m_10").update({
+      businessSystem: "S".repeat(81),
+      updatedAt: validTimestamp(),
+    })
+  );
+});
+
+test("only verified primary admin email can bootstrap admin role; unverified or other emails are rejected", async () => {
+  // Unverified primary email cannot self-assign admin
+  const unverifiedAdminDb = testEnv
+    .authenticatedContext("primaryAdmin", {
+      email: "gnanvidavid@gmail.com",
+      email_verified: false,
+    })
+    .firestore();
+
+  await assertFails(
+    unverifiedAdminDb.doc("users/primaryAdmin").set(
+      validUserProfile("primaryAdmin", {
+        email: "gnanvidavid@gmail.com",
+        role: "admin",
+      })
+    )
+  );
+
+  // Unverified primary email creates as user first, cannot self-promote before verifying
+  await assertSucceeds(
+    unverifiedAdminDb.doc("users/primaryAdmin").set(
+      validUserProfile("primaryAdmin", {
+        email: "gnanvidavid@gmail.com",
+        role: "user",
+      })
+    )
+  );
+  await assertFails(
+    unverifiedAdminDb.doc("users/primaryAdmin").update({
+      role: "admin",
+      updatedAt: validTimestamp(),
+    })
+  );
+
+  // Once email_verified == true, primary admin email CAN elevate own role to admin
+  const verifiedAdminDb = testEnv
+    .authenticatedContext("primaryAdmin", {
+      email: "gnanvidavid@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+
+  await assertSucceeds(
+    verifiedAdminDb.doc("users/primaryAdmin").update({
+      role: "admin",
+      updatedAt: validTimestamp(),
+    })
+  );
+
+  // Verified primary admin can also create directly with role=='admin'
+  const verifiedAdmin2Db = testEnv
+    .authenticatedContext("primaryAdmin2", {
+      email: "gnanvidavid@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  await assertSucceeds(
+    verifiedAdmin2Db.doc("users/primaryAdmin2").set(
+      validUserProfile("primaryAdmin2", {
+        email: "gnanvidavid@gmail.com",
+        role: "admin",
+      })
+    )
+  );
+
+  // Other verified email STILL cannot create or update as admin
+  const otherVerifiedDb = testEnv
+    .authenticatedContext("otherUser", {
+      email: "other@example.com",
+      email_verified: true,
+    })
+    .firestore();
+  await assertFails(
+    otherVerifiedDb.doc("users/otherUser").set(
+      validUserProfile("otherUser", {
+        email: "other@example.com",
+        role: "admin",
+      })
+    )
+  );
+  await assertSucceeds(
+    otherVerifiedDb.doc("users/otherUser").set(
+      validUserProfile("otherUser", {
+        email: "other@example.com",
+        role: "user",
+      })
+    )
+  );
+  await assertFails(
+    otherVerifiedDb.doc("users/otherUser").update({
+      role: "admin",
+      updatedAt: validTimestamp(),
+    })
+  );
+
+  // Verified primary admin STILL cannot promote another user (otherUser) to admin
+  await assertFails(
+    verifiedAdminDb.doc("users/otherUser").update({
+      role: "admin",
+      updatedAt: validTimestamp(),
+    })
+  );
+});
+
+

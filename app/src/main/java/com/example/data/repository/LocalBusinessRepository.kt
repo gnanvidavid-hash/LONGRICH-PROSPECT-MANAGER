@@ -146,6 +146,7 @@ class LocalBusinessRepository(
     uid: String,
     countryHint: String,
     displayNameHint: String,
+    businessSystemHint: String,
   ): Result<Unit> {
     if (uid.isBlank()) return Result.failure(IllegalArgumentException("UID invalide."))
     val previousUid = preferencesStore.getSyncedOwnerUidOnce()
@@ -156,12 +157,19 @@ class LocalBusinessRepository(
       preferencesStore.setSyncedOwnerUid(uid)
     }
 
+    val cleanSystemHint = businessSystemHint.trim().take(80)
     val currentSettings = settings.first()
+    val mergedLocalSystems =
+      mergeSystemLists(currentSettings.businessSystems, cleanSystemHint)
     val updatedSettings =
       currentSettings.copy(
         displayName =
           displayNameHint.trim().ifBlank { currentSettings.displayName },
         userCountry = countryHint.trim().ifBlank { currentSettings.userCountry },
+        activeBusinessSystem =
+          cleanSystemHint.ifBlank { currentSettings.activeBusinessSystem }
+            .ifBlank { mergedLocalSystems.firstOrNull().orEmpty() },
+        businessSystems = mergedLocalSystems,
       )
     preferencesStore.saveSettings(updatedSettings)
     if (updatedSettings.userCountry.isNotBlank()) {
@@ -192,10 +200,18 @@ class LocalBusinessRepository(
         activityLogDao.insertAll(pull.activityLogs.map { ActivityLogEntity.fromDomain(it) })
       }
       pull.settings?.let { remoteSettings ->
+        val remotePlusHint =
+          mergeSystemLists(remoteSettings.businessSystems, cleanSystemHint)
+        val mergedActive =
+          remoteSettings.activeBusinessSystem.trim().ifBlank {
+            cleanSystemHint.ifBlank { remotePlusHint.firstOrNull().orEmpty() }
+          }
         val mergedSettings =
           remoteSettings.copy(
             displayName = displayNameHint.trim().ifBlank { remoteSettings.displayName },
             userCountry = countryHint.trim().ifBlank { remoteSettings.userCountry },
+            activeBusinessSystem = mergedActive,
+            businessSystems = mergeSystemLists(remotePlusHint, mergedActive),
           )
         preferencesStore.saveSettings(mergedSettings)
       }
@@ -226,6 +242,18 @@ class LocalBusinessRepository(
         activityLogs = activityLogDao.getAllOnce().map { it.toDomain() },
       )
     }
+  }
+
+  private fun mergeSystemLists(existing: List<String>, extra: String): List<String> {
+    val cleanExtra = extra.trim().take(80)
+    val base = existing.map { it.trim().take(80) }.filter { it.isNotEmpty() }
+    val combined =
+      if (cleanExtra.isNotEmpty() && base.none { it.equals(cleanExtra, ignoreCase = true) }) {
+        listOf(cleanExtra) + base
+      } else {
+        base
+      }
+    return combined.distinctBy { it.lowercase() }.take(40)
   }
 
   override suspend fun clearWorkspaceOnSignOut() {
@@ -265,7 +293,108 @@ class LocalBusinessRepository(
     }
     val allCountries = countries.first()
     val allCategories = categories.first()
-    mirrorCloud { it.saveWorkspaceConfig(settings, allCountries, allCategories) }
+    mirrorCloud {
+      it.saveWorkspaceConfig(settings, allCountries, allCategories)
+      it.updateOwnBusinessSystems(settings.activeBusinessSystem, settings.businessSystems)
+    }
+  }
+
+  override suspend fun addBusinessSystem(name: String) {
+    val clean = name.trim().take(80)
+    if (clean.isBlank()) return
+    val current = settings.first()
+    if (current.businessSystems.any { it.equals(clean, ignoreCase = true) }) {
+      setActiveBusinessSystem(
+        current.businessSystems.first { it.equals(clean, ignoreCase = true) }
+      )
+      return
+    }
+    val updatedList = (listOf(clean) + current.businessSystems).distinctBy { it.lowercase() }.take(40)
+    val nextActive = current.activeBusinessSystem.ifBlank { clean }
+    val updated = current.copy(activeBusinessSystem = nextActive, businessSystems = updatedList)
+    preferencesStore.saveSettings(updated)
+    logAction("Système commercial ajouté", clean)
+    val allCountries = countries.first()
+    val allCategories = categories.first()
+    mirrorCloud { gw ->
+      gw.saveWorkspaceConfig(updated, allCountries, allCategories)
+      gw.updateOwnBusinessSystems(updated.activeBusinessSystem, updated.businessSystems)
+    }
+  }
+
+  override suspend fun renameBusinessSystem(oldName: String, newName: String) {
+    val cleanOld = oldName.trim()
+    val cleanNew = newName.trim().take(80)
+    if (cleanOld.isBlank() || cleanNew.isBlank()) return
+    val current = settings.first()
+    val updatedList =
+      current.businessSystems
+        .map { if (it.equals(cleanOld, ignoreCase = true)) cleanNew else it }
+        .distinctBy { it.lowercase() }
+        .take(40)
+    val nextActive =
+      if (current.activeBusinessSystem.equals(cleanOld, ignoreCase = true)) cleanNew
+      else current.activeBusinessSystem
+    val updatedSettings = current.copy(activeBusinessSystem = nextActive, businessSystems = updatedList)
+
+    val affectedMembers = mutableListOf<Member>()
+    database.withTransaction {
+      val allMembers = memberDao.getAllOnce()
+      allMembers.forEach { entity ->
+        if (entity.businessSystem.equals(cleanOld, ignoreCase = true)) {
+          val updatedEntity = entity.copy(businessSystem = cleanNew)
+          memberDao.upsert(updatedEntity)
+          affectedMembers.add(updatedEntity.toDomain())
+        }
+      }
+    }
+    preferencesStore.saveSettings(updatedSettings)
+    logAction("Système commercial renommé", "$cleanOld → $cleanNew")
+    val allCountries = countries.first()
+    val allCategories = categories.first()
+    mirrorCloud { gw ->
+      gw.saveWorkspaceConfig(updatedSettings, allCountries, allCategories)
+      gw.updateOwnBusinessSystems(updatedSettings.activeBusinessSystem, updatedSettings.businessSystems)
+      affectedMembers.forEach { gw.upsertMember(it) }
+    }
+  }
+
+  override suspend fun deleteBusinessSystem(name: String) {
+    val clean = name.trim()
+    if (clean.isBlank()) return
+    val current = settings.first()
+    val updatedList = current.businessSystems.filterNot { it.equals(clean, ignoreCase = true) }
+    val nextActive =
+      if (current.activeBusinessSystem.equals(clean, ignoreCase = true)) {
+        updatedList.firstOrNull().orEmpty()
+      } else {
+        current.activeBusinessSystem
+      }
+    val updated = current.copy(activeBusinessSystem = nextActive, businessSystems = updatedList)
+    preferencesStore.saveSettings(updated)
+    logAction("Système commercial retiré", clean)
+    val allCountries = countries.first()
+    val allCategories = categories.first()
+    mirrorCloud { gw ->
+      gw.saveWorkspaceConfig(updated, allCountries, allCategories)
+      gw.updateOwnBusinessSystems(updated.activeBusinessSystem, updated.businessSystems)
+    }
+  }
+
+  override suspend fun setActiveBusinessSystem(name: String) {
+    val clean = name.trim().take(80)
+    val current = settings.first()
+    val updatedList =
+      if (clean.isNotEmpty()) mergeSystemLists(current.businessSystems, clean)
+      else current.businessSystems
+    val updated = current.copy(activeBusinessSystem = clean, businessSystems = updatedList)
+    preferencesStore.saveSettings(updated)
+    val allCountries = countries.first()
+    val allCategories = categories.first()
+    mirrorCloud { gw ->
+      gw.saveWorkspaceConfig(updated, allCountries, allCategories)
+      gw.updateOwnBusinessSystems(updated.activeBusinessSystem, updated.businessSystems)
+    }
   }
 
   override suspend fun updateCountries(countries: List<String>) {
@@ -312,7 +441,7 @@ class LocalBusinessRepository(
         val id = if (isNew) savedId else member.id
         cloudMembers.add(updatedMember.copy(id = id))
 
-        val label = if (isNew) "Nouveau filleul/prospect" else "Fiche filleul modifiée"
+        val label = if (isNew) "Nouveau prospect / contact" else "Fiche contact modifiée"
         logAction(label, "${member.name} (${member.status.label} • ${member.interestType.label})")
 
         if (isNew) {
@@ -351,14 +480,19 @@ class LocalBusinessRepository(
             member.status == MemberStatus.A_RELANCER
 
         if (isNew && isProspectStage) {
+          val systemLabel = member.businessSystem.trim().takeIf { it.isNotEmpty() }
+          val productPhrase =
+            if (systemLabel != null) "nos produits & solutions ($systemLabel)" else "nos produits & solutions"
+          val opportunityPhrase =
+            if (systemLabel != null) "l'opportunité $systemLabel" else "notre opportunité commerciale"
           val followUpMsg =
             when (member.interestType) {
               InterestType.PRODUITS ->
-                "Bonjour {nom}, suite à notre échange sur les produits Longrich, souhaitez-vous des conseils ou passer commande ?"
+                "Bonjour {nom}, suite à notre échange sur $productPhrase, souhaitez-vous des conseils ou passer commande ?"
               InterestType.OPPORTUNITE ->
-                "Bonjour {nom}, suite à notre discussion sur l'opportunité Longrich, êtes-vous disponible pour voir comment démarrer ?"
+                "Bonjour {nom}, suite à notre discussion sur $opportunityPhrase, êtes-vous disponible pour voir comment démarrer ?"
               InterestType.LES_DEUX ->
-                "Bonjour {nom}, suite à notre échange, faisons le point sur les produits Longrich et les packs d'adhésion adaptés."
+                "Bonjour {nom}, suite à notre échange, faisons le point sur $productPhrase et les offres adaptées."
             }
           val fu =
             FollowUp(
@@ -440,7 +574,7 @@ class LocalBusinessRepository(
         interactionDao.deleteForMember(memberId)
         memberDao.deleteById(memberId)
         if (existing != null) {
-          logAction("Filleul supprimé", existing.name)
+          logAction("Contact supprimé", existing.name)
         }
         related
       }
@@ -910,7 +1044,7 @@ class LocalBusinessRepository(
         followUps = followUpDao.getAllOnce().map { it.toDomain() },
         activityLogs = activityLogDao.getAllOnce().map { it.toDomain() },
       )
-    logAction("Sauvegarde JSON exportée", "${snapshot.members.size} filleuls, ${snapshot.sales.size} ventes")
+    logAction("Sauvegarde JSON exportée", "${snapshot.members.size} contacts, ${snapshot.sales.size} ventes")
     return json.encodeToString(snapshot)
   }
 
@@ -943,7 +1077,7 @@ class LocalBusinessRepository(
       preferencesStore.saveTemplates(snapshot.templates)
       logAction(
         "Sauvegarde JSON restaurée",
-        "${snapshot.members.size} filleuls et ${snapshot.sales.size} ventes importés.",
+        "${snapshot.members.size} contacts et ${snapshot.sales.size} ventes importés.",
       )
       mirrorCloud { gw ->
         gw.clearAllUserSubcollections()
@@ -968,7 +1102,7 @@ class LocalBusinessRepository(
 
   override suspend fun exportMembersCsv(): String {
     val allMembers = memberDao.getAllOnce().map { it.toDomain() }
-    logAction("Export CSV filleuls", "${allMembers.size} fiches exportées.")
+    logAction("Export CSV prospects", "${allMembers.size} fiches exportées.")
     return BusinessCalculations.buildMembersCsv(allMembers)
   }
 

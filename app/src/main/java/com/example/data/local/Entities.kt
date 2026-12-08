@@ -30,6 +30,7 @@ data class MemberEntity(
   val notes: String = "",
   val interestType: String = InterestType.PRODUITS.name,
   val lastActivityAt: Long = registrationDate,
+  val businessSystem: String = "",
 ) {
   fun toDomain(): Member =
     Member(
@@ -45,6 +46,7 @@ data class MemberEntity(
       interestType =
         runCatching { InterestType.valueOf(interestType) }.getOrDefault(InterestType.PRODUITS),
       lastActivityAt = lastActivityAt,
+      businessSystem = businessSystem,
     )
 
   companion object {
@@ -61,6 +63,7 @@ data class MemberEntity(
         notes = m.notes,
         interestType = m.interestType.name,
         lastActivityAt = m.lastActivityAt,
+        businessSystem = m.businessSystem,
       )
   }
 }

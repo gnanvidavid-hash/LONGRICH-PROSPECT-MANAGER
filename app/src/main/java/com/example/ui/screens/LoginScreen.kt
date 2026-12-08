@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
@@ -66,14 +69,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.R
 import com.example.data.firebase.AuthRepository
 import com.example.data.firebase.EmailAuthOutcome
 import com.example.data.firebase.GoogleSignInOutcome
@@ -87,6 +95,7 @@ data class PendingRegistration(
   val country: String,
   val firstName: String,
   val lastName: String,
+  val businessSystem: String = "",
   val verificationEmailSent: Boolean = false,
 )
 
@@ -96,6 +105,7 @@ fun FirebaseAuthScreen(
   authRepository: AuthRepository,
   onPrepareRegistration: (PendingRegistration) -> Unit,
   onAuthSuccess: () -> Unit,
+  onOpenDeveloperDiagnostic: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -103,6 +113,7 @@ fun FirebaseAuthScreen(
   var selectedMode by rememberSaveable { mutableIntStateOf(0) } // 0 = Connexion, 1 = Création
   var isSubmitting by rememberSaveable { mutableStateOf(false) }
   var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+  var errorIsSecurityFailure by rememberSaveable { mutableStateOf(false) }
   var infoMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
   // Login state
@@ -111,6 +122,7 @@ fun FirebaseAuthScreen(
 
   // Sign-up state (Country entered FIRST before creating account)
   var signupCountry by rememberSaveable { mutableStateOf("") }
+  var signupBusinessSystem by rememberSaveable { mutableStateOf("") }
   var signupFirstName by rememberSaveable { mutableStateOf("") }
   var signupLastName by rememberSaveable { mutableStateOf("") }
   var signupEmail by rememberSaveable { mutableStateOf("") }
@@ -126,10 +138,11 @@ fun FirebaseAuthScreen(
   fun submitEmailSignIn() {
     if (isSubmitting) return
     errorMessage = null
+    errorIsSecurityFailure = false
     infoMessage = null
     isSubmitting = true
     scope.launch {
-      when (val outcome = authRepository.signInWithEmail(loginEmail, loginPassword)) {
+      when (val outcome = authRepository.signInWithEmail(loginEmail, loginPassword, context)) {
         is EmailAuthOutcome.Success -> {
           isSubmitting = false
           onAuthSuccess()
@@ -137,6 +150,7 @@ fun FirebaseAuthScreen(
         is EmailAuthOutcome.Error -> {
           isSubmitting = false
           errorMessage = outcome.message
+          errorIsSecurityFailure = outcome.isSecurityCheckFailure
         }
       }
     }
@@ -145,9 +159,11 @@ fun FirebaseAuthScreen(
   fun submitEmailSignUp() {
     if (isSubmitting) return
     errorMessage = null
+    errorIsSecurityFailure = false
     infoMessage = null
 
     val cleanCountry = signupCountry.trim()
+    val cleanSystem = signupBusinessSystem.trim().take(80)
     val cleanFirst = signupFirstName.trim()
     val cleanLast = signupLastName.trim()
     val cleanEmail = signupEmail.trim()
@@ -181,6 +197,7 @@ fun FirebaseAuthScreen(
         country = cleanCountry,
         firstName = cleanFirst,
         lastName = cleanLast,
+        businessSystem = cleanSystem,
       )
     )
     scope.launch {
@@ -191,6 +208,7 @@ fun FirebaseAuthScreen(
             password = signupPassword,
             firstName = cleanFirst,
             lastName = cleanLast,
+            context = context,
           )
       ) {
         is EmailAuthOutcome.Success -> {
@@ -199,6 +217,7 @@ fun FirebaseAuthScreen(
               country = cleanCountry,
               firstName = cleanFirst,
               lastName = cleanLast,
+              businessSystem = cleanSystem,
               verificationEmailSent = outcome.verificationEmailSent,
             )
           )
@@ -208,6 +227,7 @@ fun FirebaseAuthScreen(
         is EmailAuthOutcome.Error -> {
           isSubmitting = false
           errorMessage = outcome.message
+          errorIsSecurityFailure = outcome.isSecurityCheckFailure
         }
       }
     }
@@ -215,14 +235,14 @@ fun FirebaseAuthScreen(
 
   AuthBackdrop(
     icon = {
-      Icon(
-        imageVector = Icons.AutoMirrored.Filled.Login,
-        contentDescription = "Prospect Manager",
-        tint = MaterialTheme.colorScheme.onPrimary,
-        modifier = Modifier.padding(16.dp).size(36.dp),
+      Image(
+        painter = painterResource(id = R.drawable.img_prospect_logo_1796762938895),
+        contentDescription = "Logo Prospect Manager",
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.size(84.dp).clip(RoundedCornerShape(24.dp)),
       )
     },
-    subtitle = "Votre espace professionnel de gestion des prospects",
+    subtitle = "Votre assistant multi-secteurs de gestion des prospects et ventes",
   ) {
     Card(
       modifier = Modifier.fillMaxWidth(),
@@ -286,12 +306,33 @@ fun FirebaseAuthScreen(
             color = MaterialTheme.colorScheme.errorContainer,
             modifier = Modifier.fillMaxWidth(),
           ) {
-            Text(
-              text = errorMessage!!,
-              color = MaterialTheme.colorScheme.onErrorContainer,
-              style = MaterialTheme.typography.bodySmall,
-              modifier = Modifier.padding(12.dp),
-            )
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = errorMessage!!,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                style = MaterialTheme.typography.bodySmall,
+              )
+              if (errorIsSecurityFailure && onOpenDeveloperDiagnostic != null) {
+                OutlinedButton(
+                  onClick = onOpenDeveloperDiagnostic,
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .minimumInteractiveComponentSize()
+                      .testTag("auth_error_diagnostic_btn"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.BugReport,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text("Ouvrir le diagnostic développeur")
+                }
+              }
+            }
           }
         }
 
@@ -387,6 +428,20 @@ fun FirebaseAuthScreen(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("signup_country_input"),
+          )
+
+          OutlinedTextField(
+            value = signupBusinessSystem,
+            onValueChange = {
+              signupBusinessSystem = it
+              errorMessage = null
+            },
+            label = { Text("Entreprise ou système commercial (optionnel)") },
+            placeholder = { Text("Ex : Longrich, Tasly, NOE, Immobilier, Services...") },
+            leadingIcon = { Icon(Icons.Filled.BusinessCenter, contentDescription = null) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("signup_business_system_input"),
           )
 
           Row(
@@ -518,6 +573,7 @@ fun FirebaseAuthScreen(
                 is GoogleSignInOutcome.Error -> {
                   isSubmitting = false
                   errorMessage = outcome.message
+                  errorIsSecurityFailure = outcome.isSecurityCheckFailure
                 }
               }
             }
@@ -537,6 +593,21 @@ fun FirebaseAuthScreen(
           )
           Spacer(modifier = Modifier.width(8.dp))
           Text("Continuer avec Google", style = MaterialTheme.typography.labelLarge)
+        }
+
+        if (BuildConfig.DEBUG && onOpenDeveloperDiagnostic != null) {
+          TextButton(
+            onClick = onOpenDeveloperDiagnostic,
+            modifier = Modifier.fillMaxWidth().testTag("auth_debug_diagnostic_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.BugReport,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Diagnostic App Check (Debug)")
+          }
         }
       }
     }
@@ -618,23 +689,25 @@ fun CountryOnboardingScreen(
   defaultLastName: String,
   email: String,
   initialCountry: String,
+  initialBusinessSystem: String = "",
   isSaving: Boolean,
   errorText: String?,
   onClearError: () -> Unit,
-  onSubmit: (country: String, firstName: String, lastName: String) -> Unit,
+  onSubmit: (country: String, firstName: String, lastName: String, businessSystem: String) -> Unit,
   onSignOut: () -> Unit,
 ) {
   var country by rememberSaveable { mutableStateOf(initialCountry) }
+  var businessSystem by rememberSaveable { mutableStateOf(initialBusinessSystem) }
   var firstName by rememberSaveable { mutableStateOf(defaultFirstName) }
   var lastName by rememberSaveable { mutableStateOf(defaultLastName) }
 
   AuthBackdrop(
     icon = {
-      Icon(
-        imageVector = Icons.Filled.Public,
-        contentDescription = "Pays et profil",
-        tint = MaterialTheme.colorScheme.onPrimary,
-        modifier = Modifier.padding(16.dp).size(36.dp),
+      Image(
+        painter = painterResource(id = R.drawable.img_prospect_logo_1796762938895),
+        contentDescription = "Logo Prospect Manager",
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.size(84.dp).clip(RoundedCornerShape(24.dp)),
       )
     },
     subtitle = "Complétez votre profil avant d'accéder à votre espace",
@@ -648,7 +721,7 @@ fun CountryOnboardingScreen(
         modifier = Modifier.fillMaxWidth().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Text(text = "Votre pays & identité", style = MaterialTheme.typography.titleLarge)
+        Text(text = "Votre pays & activité", style = MaterialTheme.typography.titleLarge)
         if (email.isNotBlank()) {
           Text(
             text = "Compte : $email",
@@ -657,7 +730,7 @@ fun CountryOnboardingScreen(
           )
         }
         Text(
-          text = "Indiquez votre pays d'activité et votre nom pour finaliser la création de votre profil.",
+          text = "Indiquez votre pays d'activité, votre secteur ou entreprise (libre) et votre nom pour finaliser votre profil.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -674,6 +747,20 @@ fun CountryOnboardingScreen(
           singleLine = true,
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
           modifier = Modifier.fillMaxWidth().testTag("onboarding_country_input"),
+        )
+
+        OutlinedTextField(
+          value = businessSystem,
+          onValueChange = {
+            businessSystem = it
+            if (errorText != null) onClearError()
+          },
+          label = { Text("Entreprise ou système commercial (optionnel)") },
+          placeholder = { Text("Ex : Longrich, Tasly, NOE, Immobilier, Services...") },
+          leadingIcon = { Icon(Icons.Filled.BusinessCenter, contentDescription = null) },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+          modifier = Modifier.fillMaxWidth().testTag("onboarding_business_system_input"),
         )
 
         Row(
@@ -713,7 +800,7 @@ fun CountryOnboardingScreen(
         }
 
         Button(
-          onClick = { onSubmit(country, firstName, lastName) },
+          onClick = { onSubmit(country, firstName, lastName, businessSystem) },
           enabled = !isSaving,
           modifier =
             Modifier.fillMaxWidth()

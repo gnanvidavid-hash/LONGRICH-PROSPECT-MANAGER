@@ -10,6 +10,8 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
+import com.example.util.isAppCheckOrIntegrityError
+import com.example.util.verifyAppCheckToken
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -33,12 +35,12 @@ private const val AUTH_TAG = "Auth"
 sealed interface GoogleSignInOutcome {
   data class Success(val user: FirebaseUser) : GoogleSignInOutcome
   data object Cancelled : GoogleSignInOutcome
-  data class Error(val message: String) : GoogleSignInOutcome
+  data class Error(val message: String, val isSecurityCheckFailure: Boolean = false) : GoogleSignInOutcome
 }
 
 sealed interface EmailAuthOutcome {
   data class Success(val user: FirebaseUser, val verificationEmailSent: Boolean = false) : EmailAuthOutcome
-  data class Error(val message: String) : EmailAuthOutcome
+  data class Error(val message: String, val isSecurityCheckFailure: Boolean = false) : EmailAuthOutcome
 }
 
 class AuthRepository(
@@ -56,13 +58,26 @@ class AuthRepository(
       awaitClose { auth.removeAuthStateListener(listener) }
     }
 
-  suspend fun signInWithEmail(email: String, password: String): EmailAuthOutcome {
+  suspend fun signInWithEmail(
+    email: String,
+    password: String,
+    context: Context? = null,
+  ): EmailAuthOutcome {
     val cleanEmail = email.trim()
     if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
       return EmailAuthOutcome.Error("Veuillez saisir une adresse e-mail valide.")
     }
     if (password.isBlank()) {
       return EmailAuthOutcome.Error("Veuillez saisir votre mot de passe.")
+    }
+    if (context != null) {
+      val securityCheck = verifyAppCheckToken(context, forceRefresh = false)
+      securityCheck.exceptionOrNull()?.let { secErr ->
+        return EmailAuthOutcome.Error(
+          message = toFrenchFirebaseMessage(secErr),
+          isSecurityCheckFailure = true,
+        )
+      }
     }
     return try {
       val result = auth.signInWithEmailAndPassword(cleanEmail, password).await()
@@ -76,7 +91,10 @@ class AuthRepository(
       throw e
     } catch (e: Exception) {
       Log.e(AUTH_TAG, "Email sign-in failed", e)
-      EmailAuthOutcome.Error(toFrenchFirebaseMessage(e))
+      EmailAuthOutcome.Error(
+        message = toFrenchFirebaseMessage(e),
+        isSecurityCheckFailure = isAppCheckOrIntegrityError(e),
+      )
     }
   }
 
@@ -85,6 +103,7 @@ class AuthRepository(
     password: String,
     firstName: String,
     lastName: String,
+    context: Context? = null,
   ): EmailAuthOutcome {
     val cleanEmail = email.trim()
     val cleanFirst = firstName.trim()
@@ -97,6 +116,15 @@ class AuthRepository(
     }
     if (password.length < 6) {
       return EmailAuthOutcome.Error("Le mot de passe doit contenir au moins 6 caractères.")
+    }
+    if (context != null) {
+      val securityCheck = verifyAppCheckToken(context, forceRefresh = false)
+      securityCheck.exceptionOrNull()?.let { secErr ->
+        return EmailAuthOutcome.Error(
+          message = toFrenchFirebaseMessage(secErr),
+          isSecurityCheckFailure = true,
+        )
+      }
     }
     return try {
       val result = auth.createUserWithEmailAndPassword(cleanEmail, password).await()
@@ -128,7 +156,10 @@ class AuthRepository(
       throw e
     } catch (e: Exception) {
       Log.e(AUTH_TAG, "Email sign-up failed", e)
-      EmailAuthOutcome.Error(toFrenchFirebaseMessage(e))
+      EmailAuthOutcome.Error(
+        message = toFrenchFirebaseMessage(e),
+        isSecurityCheckFailure = isAppCheckOrIntegrityError(e),
+      )
     }
   }
 
@@ -212,6 +243,14 @@ class AuthRepository(
       )
     }
 
+    val securityCheck = verifyAppCheckToken(context, forceRefresh = false)
+    securityCheck.exceptionOrNull()?.let { secErr ->
+      return GoogleSignInOutcome.Error(
+        message = toFrenchFirebaseMessage(secErr),
+        isSecurityCheckFailure = true,
+      )
+    }
+
     val credentialManager = CredentialManager.create(context)
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
     // Strictly one credential option per GetCredentialRequest
@@ -244,7 +283,10 @@ class AuthRepository(
       )
     } catch (e: Exception) {
       Log.e(AUTH_TAG, "Google Sign-In failed", e)
-      GoogleSignInOutcome.Error(toFrenchFirebaseMessage(e))
+      GoogleSignInOutcome.Error(
+        message = toFrenchFirebaseMessage(e),
+        isSecurityCheckFailure = isAppCheckOrIntegrityError(e),
+      )
     }
   }
 

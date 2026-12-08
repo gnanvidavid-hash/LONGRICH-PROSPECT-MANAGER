@@ -93,7 +93,7 @@ object Formatters {
   ): String {
     return template
       .replace("{nom}", clientName.ifBlank { "Client" })
-      .replace("{produit}", productName.ifBlank { "vos produits Longrich" })
+      .replace("{produit}", productName.ifBlank { "vos produits & services" })
       .replace("{montant}", formattedAmount.ifBlank { "le montant convenu" })
   }
 }

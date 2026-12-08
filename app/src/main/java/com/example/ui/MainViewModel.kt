@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -113,6 +114,7 @@ class MainViewModel(
   private val cloudGateway: FirestoreCloudGateway,
   private val authRepository: AuthRepository,
   private val aiRepository: AiRepository,
+  lockOnStartIfPinConfigured: Boolean = false,
 ) : ViewModel() {
 
   companion object {
@@ -124,6 +126,7 @@ class MainViewModel(
       firestoreDb: FirebaseFirestore,
       auth: FirebaseAuth,
       authRepository: AuthRepository,
+      lockOnStartIfPinConfigured: Boolean = false,
     ): ViewModelProvider.Factory = viewModelFactory {
       initializer {
         val context = appContext.applicationContext
@@ -141,6 +144,7 @@ class MainViewModel(
           cloudGateway = cloudGateway,
           authRepository = authRepository,
           aiRepository = FirebaseAiRepository(context),
+          lockOnStartIfPinConfigured = lockOnStartIfPinConfigured,
         )
       }
     }
@@ -166,12 +170,35 @@ class MainViewModel(
   val appCheckTestStatus: StateFlow<String?> = _appCheckTestStatus.asStateFlow()
 
   private val _emailVerifiedOverride = MutableStateFlow<Boolean?>(null)
+  private val _isInitializingPinLock = MutableStateFlow(lockOnStartIfPinConfigured)
 
   private val _events = MutableSharedFlow<UiEvent>()
   val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
   @Volatile private var lastActivityMillis: Long = System.currentTimeMillis()
   @Volatile private var initialCloudSyncStarted = false
+  @Volatile private var primaryAdminSyncAttempted = false
+
+  init {
+    if (lockOnStartIfPinConfigured) {
+      viewModelScope.launch {
+        try {
+          if (repository.hasPinForUser(currentUserId).first()) {
+            repository.setAppLocked(true)
+          }
+        } finally {
+          _isInitializingPinLock.value = false
+        }
+      }
+    }
+    val currentEmail = authRepository.currentUser()?.email?.trim()
+    if (currentEmail.equals(FirestoreCloudGateway.PRIMARY_ADMIN_EMAIL, ignoreCase = true)) {
+      viewModelScope.launch {
+        val verified = authRepository.reloadEmailVerificationStatus()
+        _emailVerifiedOverride.value = verified
+      }
+    }
+  }
 
   private val profileFlow: StateFlow<Result<UserProfile?>?> =
     cloudGateway
@@ -200,6 +227,7 @@ class MainViewModel(
     val syncStatus: String?,
     val adminUsersRes: Result<List<UserProfile>>,
     val emailVerifiedOverride: Boolean?,
+    val isInitializingPinLock: Boolean = false,
   )
 
   private val accountMetaFlow =
@@ -223,6 +251,9 @@ class MainViewModel(
       .combine(adminUsersFlow) { base, adminRes -> base.copy(adminUsersRes = adminRes) }
       .combine(_emailVerifiedOverride) { base, verifiedOverride ->
         base.copy(emailVerifiedOverride = verifiedOverride)
+      }
+      .combine(_isInitializingPinLock) { base, initializingPin ->
+        base.copy(isInitializingPinLock = initializingPin)
       }
 
   private data class CoreConfig(
@@ -294,7 +325,7 @@ class MainViewModel(
 
       if (profile != null && profile.active && profile.country.isNotBlank() && !initialCloudSyncStarted) {
         initialCloudSyncStarted = true
-        launchInitialCloudSync(profile.country, profile.displayName)
+        launchInitialCloudSync(profile.country, profile.displayName, profile.businessSystem)
       }
 
       val now = System.currentTimeMillis()
@@ -346,9 +377,24 @@ class MainViewModel(
           ?: authRepository.currentUser()?.isEmailVerified
           ?: true
 
+      val effectiveEmail =
+        (profile?.email?.takeIf { it.isNotBlank() } ?: authRepository.currentUser()?.email.orEmpty())
+          .trim()
+      if (
+        profile != null &&
+          profile.active &&
+          profile.role != UserRole.ADMIN &&
+          resolvedEmailVerified &&
+          !primaryAdminSyncAttempted &&
+          effectiveEmail.equals(FirestoreCloudGateway.PRIMARY_ADMIN_EMAIL, ignoreCase = true)
+      ) {
+        primaryAdminSyncAttempted = true
+        viewModelScope.launch { cloudGateway.syncPrimaryAdminRoleIfVerified() }
+      }
+
       MainUiState(
-        isLoading = !profileLoaded,
-        isProfileLoaded = profileLoaded,
+        isLoading = !profileLoaded || meta.isInitializingPinLock,
+        isProfileLoaded = profileLoaded && !meta.isInitializingPinLock,
         currentUid = currentUserId,
         userProfile = profile?.copy(isEmailVerified = resolvedEmailVerified),
         profileError = profileErr,
@@ -389,10 +435,14 @@ class MainViewModel(
       initialValue = MainUiState(isLoading = true, currentUid = currentUserId),
     )
 
-  private fun launchInitialCloudSync(country: String, displayName: String) {
+  private fun launchInitialCloudSync(
+    country: String,
+    displayName: String,
+    businessSystem: String = "",
+  ) {
     viewModelScope.launch {
       _isSyncingCloud.value = true
-      val res = repository.syncWithCloudForUser(currentUserId, country, displayName)
+      val res = repository.syncWithCloudForUser(currentUserId, country, displayName, businessSystem)
       _isSyncingCloud.value = false
       _cloudSyncStatus.value =
         res.fold(
@@ -407,7 +457,12 @@ class MainViewModel(
     viewModelScope.launch {
       _isSyncingCloud.value = true
       val res =
-        repository.syncWithCloudForUser(currentUserId, profile.country, profile.displayName)
+        repository.syncWithCloudForUser(
+          currentUserId,
+          profile.country,
+          profile.displayName,
+          profile.businessSystem,
+        )
       _isSyncingCloud.value = false
       res.fold(
         onSuccess = {
@@ -423,10 +478,16 @@ class MainViewModel(
     }
   }
 
-  fun updateAccountIdentity(country: String, firstName: String, lastName: String) {
+  fun updateAccountIdentity(
+    country: String,
+    firstName: String,
+    lastName: String,
+    businessSystem: String = uiState.value.settings.activeBusinessSystem,
+  ) {
     val cleanCountry = country.trim()
     val cleanFirst = firstName.trim()
     val cleanLast = lastName.trim()
+    val cleanSystem = businessSystem.trim().take(80)
     if (cleanCountry.isBlank()) {
       viewModelScope.launch {
         _events.emit(UiEvent.ShowMessage("Veuillez saisir votre pays d'activité.", isError = true))
@@ -447,11 +508,24 @@ class MainViewModel(
           firstName = cleanFirst,
           lastName = cleanLast,
           displayName = display,
+          businessSystem = cleanSystem,
         )
       res.fold(
         onSuccess = {
+          val current = uiState.value.settings
+          val nextSystems =
+            if (cleanSystem.isNotEmpty() && current.businessSystems.none { it.equals(cleanSystem, ignoreCase = true) }) {
+              (listOf(cleanSystem) + current.businessSystems).distinctBy { it.lowercase() }.take(40)
+            } else {
+              current.businessSystems
+            }
           val updatedSettings =
-            uiState.value.settings.copy(displayName = display, userCountry = cleanCountry)
+            current.copy(
+              displayName = display,
+              userCountry = cleanCountry,
+              activeBusinessSystem = cleanSystem,
+              businessSystems = nextSystems,
+            )
           repository.updateSettings(updatedSettings, "Informations du compte mises à jour")
           _events.emit(UiEvent.ShowMessage("Vos informations ont été mises à jour."))
         },
@@ -462,10 +536,16 @@ class MainViewModel(
     }
   }
 
-  fun completeCountryOnboarding(country: String, firstName: String, lastName: String) {
+  fun completeCountryOnboarding(
+    country: String,
+    firstName: String,
+    lastName: String,
+    businessSystem: String = "",
+  ) {
     val cleanCountry = country.trim()
     val cleanFirst = firstName.trim()
     val cleanLast = lastName.trim()
+    val cleanSystem = businessSystem.trim().take(80)
     if (cleanCountry.isBlank()) {
       _onboardingError.value = "Veuillez écrire le nom de votre pays pour continuer."
       return
@@ -484,6 +564,7 @@ class MainViewModel(
             country = cleanCountry,
             firstName = cleanFirst,
             lastName = cleanLast,
+            businessSystem = cleanSystem,
           ).map { Unit }
         } else {
           val display = listOf(cleanFirst, cleanLast).filter { it.isNotEmpty() }.joinToString(" ")
@@ -492,6 +573,7 @@ class MainViewModel(
             firstName = cleanFirst,
             lastName = cleanLast,
             displayName = display,
+            businessSystem = cleanSystem.ifBlank { null },
           )
         }
       _isSavingOnboarding.value = false
@@ -499,7 +581,7 @@ class MainViewModel(
         onSuccess = {
           val display = listOf(cleanFirst, cleanLast).filter { it.isNotEmpty() }.joinToString(" ")
           initialCloudSyncStarted = true
-          launchInitialCloudSync(cleanCountry, display)
+          launchInitialCloudSync(cleanCountry, display, cleanSystem)
           _events.emit(UiEvent.ShowMessage("Profil enregistré. Bienvenue $cleanFirst !"))
         },
         onFailure = { err ->
@@ -604,10 +686,27 @@ class MainViewModel(
     viewModelScope.launch {
       val verified = authRepository.reloadEmailVerificationStatus()
       _emailVerifiedOverride.value = verified
+      val isPrimaryEmail =
+        authRepository
+          .currentUser()
+          ?.email
+          ?.trim()
+          .equals(FirestoreCloudGateway.PRIMARY_ADMIN_EMAIL, ignoreCase = true)
+      val promotedAdmin =
+        if (verified && isPrimaryEmail && uiState.value.userProfile?.role != UserRole.ADMIN) {
+          cloudGateway.syncPrimaryAdminRoleIfVerified().getOrDefault(false)
+        } else {
+          false
+        }
       _events.emit(
         UiEvent.ShowMessage(
-          if (verified) "Adresse e-mail vérifiée avec succès !"
-          else "Adresse e-mail non encore vérifiée. Cliquez sur le lien reçu par e-mail puis actualisez.",
+          when {
+            promotedAdmin ->
+              "Adresse e-mail vérifiée et accès administrateur activé !"
+            verified -> "Adresse e-mail vérifiée avec succès !"
+            else ->
+              "Adresse e-mail non encore vérifiée. Cliquez sur le lien reçu par e-mail puis actualisez."
+          },
           isError = !verified,
         )
       )
@@ -737,10 +836,45 @@ class MainViewModel(
     }
   }
 
+  fun addBusinessSystem(name: String) {
+    val clean = name.trim().take(80)
+    if (clean.isBlank()) return
+    viewModelScope.launch {
+      repository.addBusinessSystem(clean)
+      _events.emit(UiEvent.ShowMessage("Système commercial « $clean » ajouté."))
+    }
+  }
+
+  fun renameBusinessSystem(oldName: String, newName: String) {
+    val cleanNew = newName.trim().take(80)
+    if (oldName.isBlank() || cleanNew.isBlank()) return
+    viewModelScope.launch {
+      repository.renameBusinessSystem(oldName, cleanNew)
+      _events.emit(UiEvent.ShowMessage("Système renommé en « $cleanNew »."))
+    }
+  }
+
+  fun deleteBusinessSystem(name: String) {
+    if (name.isBlank()) return
+    viewModelScope.launch {
+      repository.deleteBusinessSystem(name)
+      _events.emit(UiEvent.ShowMessage("Système « $name » retiré de la liste."))
+    }
+  }
+
+  fun selectActiveBusinessSystem(name: String) {
+    viewModelScope.launch {
+      repository.setActiveBusinessSystem(name)
+      if (name.isNotBlank()) {
+        _events.emit(UiEvent.ShowMessage("Système actif : $name"))
+      }
+    }
+  }
+
   fun savePacks(packs: List<MembershipPack>) {
     viewModelScope.launch {
       repository.updatePacks(packs)
-      _events.emit(UiEvent.ShowMessage("Packs Longrich mis à jour."))
+      _events.emit(UiEvent.ShowMessage("Packs & offres mis à jour."))
     }
   }
 
@@ -763,7 +897,7 @@ class MainViewModel(
       repository.upsertMember(member)
       _events.emit(
         UiEvent.ShowMessage(
-          if (member.id == 0L) "Filleul/prospect ajouté et synchronisé." else "Fiche mise à jour."
+          if (member.id == 0L) "Prospect / contact ajouté et synchronisé." else "Fiche mise à jour."
         )
       )
     }

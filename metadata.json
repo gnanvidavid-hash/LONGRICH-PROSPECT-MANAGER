@@ -1,6 +1,6 @@
 {
   "name": "Prospect Manager",
-  "description": "Outil privé hors-ligne pour gérer votre business MLM Longrich : filleuls, ventes, commissions, relances WhatsApp et sauvegardes.",
+  "description": "Application multi-secteurs pour gérer vos systèmes commerciaux, prospects, clients, ventes, commissions, relances WhatsApp et l'assistant commercial IA.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

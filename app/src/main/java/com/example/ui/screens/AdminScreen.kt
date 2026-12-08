@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -114,6 +115,7 @@ fun AdminScreen(
   onResendVerificationEmail: () -> Unit,
   onSendPasswordReset: () -> Unit,
   onTestAppCheckToken: () -> Unit,
+  onOpenDeveloperDiagnostic: () -> Unit = {},
   onExportBackupJson: suspend () -> String,
   onImportBackupJson: (String) -> Unit,
   onExportMembersCsv: suspend () -> String,
@@ -221,6 +223,7 @@ fun AdminScreen(
           onResendVerificationEmail = onResendVerificationEmail,
           onSendPasswordReset = onSendPasswordReset,
           onTestAppCheckToken = onTestAppCheckToken,
+          onOpenDeveloperDiagnostic = onOpenDeveloperDiagnostic,
         )
     }
   }
@@ -438,7 +441,7 @@ private fun AdminSettingsTab(
         OutlinedTextField(
           value = recruitsGoalText,
           onValueChange = { recruitsGoalText = it.filter { ch -> ch.isDigit() } },
-          label = { Text("Objectif filleuls / mois") },
+          label = { Text("Objectif conversions / mois") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           singleLine = true,
           modifier = Modifier.weight(1f),
@@ -449,8 +452,8 @@ private fun AdminSettingsTab(
       Button(
         onClick = {
           onSaveSettings(
-            AppSettings(
-              displayName = displayName.trim().ifBlank { "Partenaire Longrich" },
+            settings.copy(
+              displayName = displayName.trim().ifBlank { "Conseiller" },
               userCountry = settings.userCountry,
               currencySymbol = currencySymbol.trim().ifBlank { "F" },
               commissionRate = commissionRateText.replace(',', '.').toDoubleOrNull() ?: 5.0,
@@ -1128,14 +1131,14 @@ private fun AdminDataTab(
         onClick = {
           scope.launch {
             pendingContentToWrite = onExportMembersCsv()
-            exportCsvLauncher.launch("filleuls_longrich.csv")
+            exportCsvLauncher.launch("prospects_export.csv")
           }
         },
         modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("export_members_csv_btn"),
       ) {
         Icon(Icons.Filled.Download, contentDescription = null)
         Spacer(modifier = Modifier.width(8.dp))
-        Text("Exporter les filleuls (CSV)")
+        Text("Exporter les prospects (CSV)")
       }
     }
     item {
@@ -1143,7 +1146,7 @@ private fun AdminDataTab(
         onClick = {
           scope.launch {
             pendingContentToWrite = onExportSalesCsv()
-            exportCsvLauncher.launch("ventes_longrich.csv")
+            exportCsvLauncher.launch("ventes_export.csv")
           }
         },
         modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("export_sales_csv_btn"),
@@ -1158,7 +1161,7 @@ private fun AdminDataTab(
         onClick = {
           scope.launch {
             pendingContentToWrite = onExportCommissionsCsv()
-            exportCsvLauncher.launch("commissions_longrich.csv")
+            exportCsvLauncher.launch("commissions_export.csv")
           }
         },
         modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("export_commissions_csv_btn"),
@@ -1235,6 +1238,7 @@ private fun AdminSecurityAndJournalTab(
   onResendVerificationEmail: () -> Unit,
   onSendPasswordReset: () -> Unit,
   onTestAppCheckToken: () -> Unit,
+  onOpenDeveloperDiagnostic: () -> Unit,
 ) {
   val isSecurityInitialized = remember { AppCheckCoordinator.isConfigured() }
 
@@ -1306,6 +1310,15 @@ private fun AdminSecurityAndJournalTab(
             Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text("Vérifier la sécurité du compte")
+          }
+
+          OutlinedButton(
+            onClick = onOpenDeveloperDiagnostic,
+            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("admin_diagnostic_btn"),
+          ) {
+            Icon(Icons.Filled.BugReport, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Diagnostic App Check & SHA-256")
           }
         }
       }

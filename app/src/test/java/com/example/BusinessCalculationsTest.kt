@@ -141,6 +141,30 @@ class BusinessCalculationsTest {
     assertEquals(true, profilePayload["active"])
     assertFalse(profilePayload.containsKey("id"))
 
+    val verifiedAdminPayload =
+      UserProfileDoc.toCreateMap(
+        uid = "uid_admin",
+        displayName = "Admin",
+        firstName = "Admin",
+        lastName = "Principal",
+        email = "gnanvidavid@gmail.com",
+        country = "Bénin",
+        role = "admin",
+      )
+    assertEquals("admin", verifiedAdminPayload["role"])
+
+    val invalidRolePayload =
+      UserProfileDoc.toCreateMap(
+        uid = "uid_invalid",
+        displayName = "Test",
+        firstName = "Test",
+        lastName = "User",
+        email = "user@example.com",
+        country = "Bénin",
+        role = "superadmin",
+      )
+    assertEquals("user", invalidRolePayload["role"])
+
     val followUpMap =
       FirestoreMappers.followUpToMap(
         userId = "uid_123",
@@ -453,5 +477,204 @@ class BusinessCalculationsTest {
     assertEquals("Sénégal", restored.country)
     assertEquals(MemberStatus.A_RELANCER, restored.status)
     assertEquals(InterestType.OPPORTUNITE, restored.interestType)
+  }
+
+  @Test
+  fun `computeDashboardKpis aggregates pipeline and multi-system breakdown accurately`() {
+    val now = 1_750_000_000_000L
+    val members =
+      listOf(
+        Member(
+          id = 1L,
+          name = "Prospect Immo 1",
+          whatsappPhone = "22507000001",
+          country = "Côte d'Ivoire",
+          status = MemberStatus.NOUVEAU,
+          packLevel = "Standard",
+          registrationDate = now,
+          businessSystem = "Immobilier",
+        ),
+        Member(
+          id = 2L,
+          name = "Prospect Immo 2",
+          whatsappPhone = "22507000002",
+          country = "Côte d'Ivoire",
+          status = MemberStatus.INTERESSE,
+          packLevel = "Standard",
+          registrationDate = now,
+          businessSystem = "Immobilier",
+        ),
+        Member(
+          id = 3L,
+          name = "Client Services",
+          whatsappPhone = "22507000003",
+          country = "Sénégal",
+          status = MemberStatus.CLIENT,
+          packLevel = "Premium",
+          registrationDate = now,
+          businessSystem = "Services",
+        ),
+        Member(
+          id = 4L,
+          name = "Prospect Sans Système",
+          whatsappPhone = "22507000004",
+          country = "Togo",
+          status = MemberStatus.CONTACTE,
+          packLevel = "Découverte",
+          registrationDate = now,
+          businessSystem = "",
+        ),
+      )
+    val followUps =
+      listOf(
+        FollowUp(
+          id = 1L,
+          memberId = 1L,
+          clientName = "Prospect Immo 1",
+          whatsappPhone = "22507000001",
+          dueDate = now,
+          reason = ReminderReason.SUIVI,
+          message = "Suivi",
+          isDone = false,
+        ),
+        FollowUp(
+          id = 2L,
+          memberId = 2L,
+          clientName = "Prospect Immo 2",
+          whatsappPhone = "22507000002",
+          dueDate = now,
+          reason = ReminderReason.SUIVI,
+          message = "Suivi",
+          isDone = false,
+        ),
+        FollowUp(
+          id = 3L,
+          memberId = 3L,
+          clientName = "Client Services",
+          whatsappPhone = "22507000003",
+          dueDate = now,
+          reason = ReminderReason.SUIVI,
+          message = "Suivi",
+          isDone = true,
+        ),
+      )
+
+    val kpis = BusinessCalculations.computeDashboardKpis(members = members, sales = emptyList(), followUps = followUps, nowMillis = now)
+    assertEquals(4, kpis.totalProspectsCount)
+    assertEquals(1, kpis.newProspectsCount)
+    assertEquals(1, kpis.contactedProspectsCount)
+    assertEquals(1, kpis.interestedProspectsCount)
+    assertEquals(1, kpis.convertedClientsTotalCount)
+    assertEquals(3, kpis.systemBreakdown.size)
+
+    val immo = kpis.systemBreakdown.first()
+    assertEquals("Immobilier", immo.systemName)
+    assertEquals(2, immo.totalProspects)
+    assertEquals(1, immo.newCount)
+    assertEquals(1, immo.interestedCount)
+    assertEquals(2, immo.pendingFollowUpsCount)
+
+    val uncategorized = kpis.systemBreakdown.find { it.systemName == "Général / Non classé" }
+    assertTrue(uncategorized != null)
+    assertEquals(1, uncategorized!!.contactedCount)
+  }
+
+  @Test
+  fun `csv export and import preserve businessSystem and remain compatible with legacy csv`() {
+    val sample =
+      listOf(
+        Member(
+          id = 1L,
+          name = "Moussa Koné",
+          whatsappPhone = "2250701112233",
+          country = "Côte d'Ivoire",
+          status = MemberStatus.INTERESSE,
+          packLevel = "VIP",
+          registrationDate = 1_750_000_000_000L,
+          interestType = InterestType.LES_DEUX,
+          businessSystem = "Immobilier",
+        )
+      )
+    val csv = BusinessCalculations.buildMembersCsv(sample)
+    assertTrue(csv.contains("Système commercial"))
+    assertTrue(csv.contains("Immobilier"))
+
+    val parsedModern = BusinessCalculations.parseMembersCsv(csv)
+    assertEquals(1, parsedModern.parsedMembers.size)
+    assertEquals("Immobilier", parsedModern.parsedMembers.first().businessSystem)
+
+    val legacyCsv =
+      """
+      ID;Nom;Téléphone WhatsApp;Pays;Statut;Intérêt;Pack;Notes
+      1;Awa Touré;2250709998877;Côte d'Ivoire;Nouveau;Produits;Standard;Ancien format
+      """.trimIndent()
+    val parsedLegacy = BusinessCalculations.parseMembersCsv(legacyCsv)
+    assertEquals(1, parsedLegacy.parsedMembers.size)
+    assertEquals("Awa Touré", parsedLegacy.parsedMembers.first().name)
+    assertEquals("", parsedLegacy.parsedMembers.first().businessSystem)
+  }
+
+  @Test
+  fun `firestore mappers include multi-sector fields cleanly and ai prompt reflects active system`() {
+    val profileWithSystem =
+      UserProfileDoc.toCreateMap(
+        uid = "uid_456",
+        displayName = "Koffi",
+        firstName = "Koffi",
+        lastName = "Jean",
+        email = "koffi@example.com",
+        country = "Côte d'Ivoire",
+        businessSystem = "Services B2B",
+      )
+    assertEquals("Services B2B", profileWithSystem["businessSystem"])
+    assertEquals(listOf("Services B2B"), profileWithSystem["businessSystems"])
+
+    val workspaceMap =
+      FirestoreMappers.workspaceConfigToMap(
+        userId = "uid_456",
+        settings =
+          AppSettings(
+            activeBusinessSystem = "Services B2B",
+            businessSystems = listOf("Services B2B", "Immobilier"),
+          ),
+        countries = listOf("Côte d'Ivoire"),
+        categories = listOf("Conseil"),
+        isCreate = true,
+      )
+    assertEquals("Services B2B", workspaceMap["activeBusinessSystem"])
+    assertEquals(listOf("Services B2B", "Immobilier"), workspaceMap["businessSystems"])
+
+    val memberMap =
+      FirestoreMappers.memberToMap(
+        userId = "uid_456",
+        member =
+          Member(
+            id = 5L,
+            name = "Salif",
+            whatsappPhone = "22507010101",
+            country = "Côte d'Ivoire",
+            status = MemberStatus.NOUVEAU,
+            packLevel = "Standard",
+            registrationDate = 1000L,
+            businessSystem = "Services B2B",
+          ),
+        isCreate = true,
+      )
+    assertEquals("Services B2B", memberMap["businessSystem"])
+
+    val prompt =
+      com.example.data.ai.AiPromptBuilder.buildPrompt(
+        request =
+          com.example.data.ai.AiRequest(
+            taskType = com.example.model.AiTaskType.WHATSAPP_MESSAGE,
+            interestType = InterestType.PRODUITS,
+          ),
+        state =
+          com.example.ui.MainUiState(
+            isLoading = false,
+            settings = AppSettings(activeBusinessSystem = "Services B2B"),
+          ),
+      )
+    assertTrue(prompt.contains("Services B2B"))
   }
 }

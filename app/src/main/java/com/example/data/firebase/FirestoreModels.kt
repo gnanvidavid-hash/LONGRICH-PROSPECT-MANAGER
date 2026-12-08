@@ -41,6 +41,8 @@ data class UserProfileDoc(
   val lastName: String = "",
   val email: String = "",
   val country: String = "",
+  val businessSystem: String = "",
+  val businessSystems: List<String> = emptyList(),
   val role: String = "user",
   val active: Boolean = true,
   @ServerTimestamp val createdAt: Timestamp? = null,
@@ -54,6 +56,8 @@ data class UserProfileDoc(
       lastName = lastName,
       email = email,
       country = country,
+      businessSystem = businessSystem,
+      businessSystems = businessSystems,
       role = if (role.equals("admin", ignoreCase = true)) UserRole.ADMIN else UserRole.USER,
       active = active,
       isEmailVerified = isEmailVerified,
@@ -71,6 +75,18 @@ data class UserProfileDoc(
       val lastName = doc.getString("lastName").orEmpty()
       val email = doc.getString("email").orEmpty()
       val country = doc.getString("country").orEmpty()
+      val businessSystem = doc.getString("businessSystem").orEmpty().trim()
+      val businessSystemsRaw =
+        (doc.get("businessSystems") as? List<*>)
+          ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+          ?.distinct()
+          ?: emptyList()
+      val businessSystems =
+        if (businessSystem.isNotEmpty() && businessSystemsRaw.none { it.equals(businessSystem, ignoreCase = true) }) {
+          listOf(businessSystem) + businessSystemsRaw
+        } else {
+          businessSystemsRaw
+        }
       val roleRaw = doc.getString("role").orEmpty()
       val active = doc.getBoolean("active") ?: true
       val created = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -82,6 +98,8 @@ data class UserProfileDoc(
         lastName = lastName,
         email = email,
         country = country,
+        businessSystem = businessSystem,
+        businessSystems = businessSystems,
         role = if (roleRaw.equals("admin", ignoreCase = true)) UserRole.ADMIN else UserRole.USER,
         active = active,
         isEmailVerified = isEmailVerified,
@@ -97,19 +115,39 @@ data class UserProfileDoc(
       lastName: String,
       email: String,
       country: String,
-    ): Map<String, Any> =
-      mapOf(
-        "uid" to uid,
-        "displayName" to displayName.trim().ifBlank { "Utilisateur" }.take(100),
-        "firstName" to firstName.trim().take(60),
-        "lastName" to lastName.trim().take(60),
-        "email" to email.trim().take(150),
-        "country" to country.trim().take(80),
-        "role" to "user",
-        "active" to true,
-        "createdAt" to FieldValue.serverTimestamp(),
-        "updatedAt" to FieldValue.serverTimestamp(),
-      )
+      businessSystem: String = "",
+      businessSystems: List<String> = emptyList(),
+      role: String = "user",
+    ): Map<String, Any> {
+      val cleanSystem = businessSystem.trim().take(80)
+      val cleanSystems =
+        (listOfNotNull(cleanSystem.takeIf { it.isNotEmpty() }) + businessSystems)
+          .map { it.trim().take(80) }
+          .filter { it.isNotEmpty() }
+          .distinct()
+          .take(40)
+      val safeRole = if (role.equals("admin", ignoreCase = true)) "admin" else "user"
+      val map =
+        mutableMapOf<String, Any>(
+          "uid" to uid,
+          "displayName" to displayName.trim().ifBlank { "Utilisateur" }.take(100),
+          "firstName" to firstName.trim().take(60),
+          "lastName" to lastName.trim().take(60),
+          "email" to email.trim().take(150),
+          "country" to country.trim().take(80),
+          "role" to safeRole,
+          "active" to true,
+          "createdAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      if (cleanSystem.isNotEmpty()) {
+        map["businessSystem"] = cleanSystem
+      }
+      if (cleanSystems.isNotEmpty()) {
+        map["businessSystems"] = cleanSystems
+      }
+      return map
+    }
   }
 }
 
@@ -123,11 +161,15 @@ object FirestoreMappers {
   ): Map<String, Any> {
     val safeCountries = countries.map { it.trim().take(80) }.filter { it.isNotEmpty() }.take(100)
     val safeCategories = categories.map { it.trim().take(80) }.filter { it.isNotEmpty() }.take(60)
+    val safeSystems =
+      settings.businessSystems.map { it.trim().take(80) }.filter { it.isNotEmpty() }.distinct().take(40)
     val base =
       mutableMapOf<String, Any>(
         "userId" to userId,
-        "displayName" to settings.displayName.trim().ifBlank { "Partenaire Longrich" }.take(100),
+        "displayName" to settings.displayName.trim().ifBlank { "Conseiller" }.take(100),
         "userCountry" to settings.userCountry.trim().take(80),
+        "activeBusinessSystem" to settings.activeBusinessSystem.trim().take(80),
+        "businessSystems" to safeSystems,
         "currencySymbol" to settings.currencySymbol.trim().ifBlank { "F" }.take(10),
         "commissionRate" to settings.commissionRate.coerceIn(0.0, 100.0),
         "cashbackRate" to settings.cashbackRate.coerceIn(0.0, 100.0),
@@ -149,10 +191,24 @@ object FirestoreMappers {
   fun docToWorkspaceConfig(doc: DocumentSnapshot): Triple<AppSettings, List<String>, List<String>>? {
     if (!doc.exists()) return null
     val data = doc.data ?: return null
+    val activeSystem = (data["activeBusinessSystem"] as? String).orEmpty().trim()
+    val remoteSystems =
+      (data["businessSystems"] as? List<*>)
+        ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        ?.distinct()
+        ?: emptyList()
+    val mergedSystems =
+      if (activeSystem.isNotEmpty() && remoteSystems.none { it.equals(activeSystem, ignoreCase = true) }) {
+        listOf(activeSystem) + remoteSystems
+      } else {
+        remoteSystems
+      }
     val settings =
       AppSettings(
-        displayName = (data["displayName"] as? String)?.ifBlank { "Partenaire Longrich" } ?: "Partenaire Longrich",
+        displayName = (data["displayName"] as? String)?.ifBlank { "Conseiller" } ?: "Conseiller",
         userCountry = (data["userCountry"] as? String).orEmpty(),
+        activeBusinessSystem = activeSystem,
+        businessSystems = mergedSystems,
         currencySymbol = (data["currencySymbol"] as? String)?.ifBlank { "F" } ?: "F",
         commissionRate = (data["commissionRate"] as? Number)?.toDouble() ?: 5.0,
         cashbackRate = (data["cashbackRate"] as? Number)?.toDouble() ?: 2.0,
@@ -222,6 +278,7 @@ object FirestoreMappers {
         "notes" to member.notes.trim().take(2000),
         "interestType" to member.interestType.name,
         "lastActivityAt" to member.lastActivityAt.coerceAtLeast(0L),
+        "businessSystem" to member.businessSystem.trim().take(80),
         "updatedAt" to FieldValue.serverTimestamp(),
       )
     if (isCreate) raw["createdAt"] = FieldValue.serverTimestamp()
@@ -245,6 +302,7 @@ object FirestoreMappers {
       notes = (data["notes"] as? String).orEmpty(),
       interestType = safeEnum(data["interestType"] as? String, InterestType.PRODUITS),
       lastActivityAt = (data["lastActivityAt"] as? Number)?.toLong() ?: regDate,
+      businessSystem = (data["businessSystem"] as? String).orEmpty().trim(),
     )
   }
 

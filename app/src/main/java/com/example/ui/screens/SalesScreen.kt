@@ -429,7 +429,7 @@ fun SalesScreen(
                   icon = Icons.Filled.Inventory2,
                   title = "Catalogue vide",
                   description =
-                    "Ajoutez vos produits Longrich avec prix partenaire et prix de vente pour gagner du temps lors des commandes.",
+                    "Ajoutez vos produits et offres avec prix partenaire et prix de vente pour gagner du temps lors des commandes.",
                   actionLabel = "Ajouter un produit",
                   onAction = {
                     editingProduct = null

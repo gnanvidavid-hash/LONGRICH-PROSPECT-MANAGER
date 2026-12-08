@@ -106,16 +106,25 @@ class FirestoreCloudGateway(
     )
   }
 
+  companion object {
+    const val PRIMARY_ADMIN_EMAIL = "gnanvidavid@gmail.com"
+  }
+
+  private fun isPrimaryAdminEmail(email: String?): Boolean =
+    email?.trim().equals(PRIMARY_ADMIN_EMAIL, ignoreCase = true)
+
   suspend fun createUserProfile(
     country: String,
     firstName: String,
     lastName: String,
+    businessSystem: String = "",
   ): Result<UserProfile> {
     var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
     return try {
       val user =
         auth.currentUser
           ?: return Result.failure(IllegalStateException("Aucune session active détectée."))
+      runCatching { user.reload().await() }
       val uid = user.uid
       val ref = userDoc(uid)
       docPath = ref.path
@@ -123,7 +132,14 @@ class FirestoreCloudGateway(
         listOf(firstName.trim(), lastName.trim())
           .filter { it.isNotEmpty() }
           .joinToString(" ")
-          .ifBlank { user.displayName?.takeIf { it.isNotBlank() } ?: "Partenaire Longrich" }
+          .ifBlank { user.displayName?.takeIf { it.isNotBlank() } ?: "Conseiller" }
+      val cleanSystem = businessSystem.trim().take(80)
+      val systemsList = listOfNotNull(cleanSystem.takeIf { it.isNotEmpty() })
+      val verifiedPrimaryAdmin = isPrimaryAdminEmail(user.email) && user.isEmailVerified
+      if (verifiedPrimaryAdmin) {
+        runCatching { user.getIdToken(true).await() }
+      }
+      val assignedRole = if (verifiedPrimaryAdmin) "admin" else "user"
       val payload =
         UserProfileDoc.toCreateMap(
           uid = uid,
@@ -132,6 +148,9 @@ class FirestoreCloudGateway(
           lastName = lastName,
           email = user.email.orEmpty(),
           country = country,
+          businessSystem = cleanSystem,
+          businessSystems = systemsList,
+          role = assignedRole,
         )
       ref.set(payload).await()
       val saved = ref.get().await()
@@ -144,7 +163,9 @@ class FirestoreCloudGateway(
             lastName = lastName,
             email = user.email.orEmpty(),
             country = country.trim(),
-            role = UserRole.USER,
+            businessSystem = cleanSystem,
+            businessSystems = systemsList,
+            role = if (verifiedPrimaryAdmin) UserRole.ADMIN else UserRole.USER,
             active = true,
             isEmailVerified = user.isEmailVerified,
           )
@@ -157,11 +178,46 @@ class FirestoreCloudGateway(
     }
   }
 
+  suspend fun syncPrimaryAdminRoleIfVerified(): Result<Boolean> {
+    var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+    return try {
+      val user = auth.currentUser ?: return Result.success(false)
+      if (!isPrimaryAdminEmail(user.email)) return Result.success(false)
+      runCatching { user.reload().await() }
+      if (!user.isEmailVerified) return Result.success(false)
+      runCatching { user.getIdToken(true).await() }
+      val ref = userDoc(user.uid)
+      docPath = ref.path
+      val snap = ref.get().await()
+      if (!snap.exists()) return Result.success(false)
+      val currentRole = snap.getString("role").orEmpty()
+      val active = snap.getBoolean("active") ?: true
+      if (!active || currentRole.equals("admin", ignoreCase = true)) {
+        return Result.success(false)
+      }
+      ref
+        .update(
+          mapOf(
+            "role" to "admin",
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      Result.success(true)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
   suspend fun updateOwnCountryAndIdentity(
     country: String,
     firstName: String,
     lastName: String,
     displayName: String,
+    businessSystem: String? = null,
   ): Result<Unit> {
     var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
     return try {
@@ -170,14 +226,46 @@ class FirestoreCloudGateway(
           ?: return Result.failure(IllegalStateException("Aucun utilisateur connecté."))
       val ref = userDoc(user.uid)
       docPath = ref.path
+      val updates =
+        mutableMapOf<String, Any>(
+          "country" to country.trim().take(80),
+          "firstName" to firstName.trim().take(60),
+          "lastName" to lastName.trim().take(60),
+          "displayName" to displayName.trim().ifBlank { "Utilisateur" }.take(100),
+          "email" to user.email.orEmpty().take(150),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      if (businessSystem != null) {
+        updates["businessSystem"] = businessSystem.trim().take(80)
+      }
+      ref.update(updates).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun updateOwnBusinessSystems(
+    activeBusinessSystem: String,
+    businessSystems: List<String>,
+  ): Result<Unit> {
+    var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+    return try {
+      val user =
+        auth.currentUser
+          ?: return Result.failure(IllegalStateException("Aucun utilisateur connecté."))
+      val ref = userDoc(user.uid)
+      docPath = ref.path
+      val safeSystems =
+        businessSystems.map { it.trim().take(80) }.filter { it.isNotEmpty() }.distinct().take(40)
       ref
         .update(
           mapOf(
-            "country" to country.trim().take(80),
-            "firstName" to firstName.trim().take(60),
-            "lastName" to lastName.trim().take(60),
-            "displayName" to displayName.trim().ifBlank { "Utilisateur" }.take(100),
-            "email" to user.email.orEmpty().take(150),
+            "businessSystem" to activeBusinessSystem.trim().take(80),
+            "businessSystems" to safeSystems,
             "updatedAt" to FieldValue.serverTimestamp(),
           )
         )

@@ -97,7 +97,7 @@ fun SaleFormDialog(
       ) {
         if (members.isNotEmpty()) {
           DropdownSelectorField(
-            label = "Client (filleul ou client simple)",
+            label = "Client (prospect ou client libre)",
             selectedLabel =
               selectedMemberId?.let { id -> members.find { it.id == id }?.name }
                 ?: "Client simple (saisie libre)",

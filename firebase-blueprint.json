@@ -11,6 +11,8 @@
         "lastName": { "type": "string", "description": "User last name." },
         "email": { "type": "string", "description": "Verified account email address." },
         "country": { "type": "string", "description": "User country entered during onboarding." },
+        "businessSystem": { "type": "string", "description": "Primary commercial system or company name entered optionally." },
+        "businessSystems": { "type": "array", "description": "Private list of commercial systems managed by the user." },
         "role": { "type": "string", "enum": ["user", "admin"], "description": "RBAC role enforced by Firestore rules." },
         "active": { "type": "boolean", "description": "Account activation flag managed by admins." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
@@ -20,12 +22,14 @@
     },
     "WorkspaceConfig": {
       "title": "WorkspaceConfig",
-      "description": "User workspace preferences, rates, goals, countries, and product categories.",
+      "description": "User workspace preferences, commercial systems, rates, goals, countries, and product categories.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "displayName": { "type": "string" },
         "userCountry": { "type": "string" },
+        "activeBusinessSystem": { "type": "string" },
+        "businessSystems": { "type": "array" },
         "currencySymbol": { "type": "string" },
         "commissionRate": { "type": "number" },
         "cashbackRate": { "type": "number" },
@@ -43,7 +47,7 @@
     },
     "MembershipPack": {
       "title": "MembershipPack",
-      "description": "Configured Longrich membership pack.",
+      "description": "Configured offer, level, or membership pack.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -70,7 +74,7 @@
     },
     "Member": {
       "title": "Member",
-      "description": "Prospect or partner (filleul) record owned by a user.",
+      "description": "Prospect, client, or partner record owned by a user.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -78,6 +82,7 @@
         "name": { "type": "string" },
         "whatsappPhone": { "type": "string" },
         "country": { "type": "string" },
+        "businessSystem": { "type": "string" },
         "status": { "type": "string", "enum": ["NOUVEAU", "CONTACTE", "INTERESSE", "EN_DISCUSSION", "CLIENT", "PARTENAIRE", "NON_INTERESSE", "A_RELANCER"] },
         "packLevel": { "type": "string" },
         "registrationDate": { "type": "integer" },
@@ -129,7 +134,7 @@
     },
     "Product": {
       "title": "Product",
-      "description": "Validated Longrich product catalog entry.",
+      "description": "Validated product or offer catalog entry.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },

@@ -12,18 +12,18 @@ import com.example.model.ThemeMode
 
 private val DarkColorScheme =
   darkColorScheme(
-    primary = DarkEmeraldPrimary,
-    onPrimary = DarkOnEmeraldPrimary,
-    primaryContainer = DarkEmeraldPrimaryContainer,
-    onPrimaryContainer = DarkOnEmeraldPrimaryContainer,
-    secondary = DarkGoldSecondary,
-    onSecondary = DarkOnGoldSecondary,
-    secondaryContainer = DarkGoldSecondaryContainer,
-    onSecondaryContainer = DarkOnGoldSecondaryContainer,
-    tertiary = DarkJadeTertiary,
-    onTertiary = DarkOnJadeTertiary,
-    tertiaryContainer = DarkJadeTertiaryContainer,
-    onTertiaryContainer = DarkOnJadeTertiaryContainer,
+    primary = DarkNavyPrimary,
+    onPrimary = DarkOnNavyPrimary,
+    primaryContainer = DarkNavyPrimaryContainer,
+    onPrimaryContainer = DarkOnNavyPrimaryContainer,
+    secondary = DarkRoyalSecondary,
+    onSecondary = DarkOnRoyalSecondary,
+    secondaryContainer = DarkRoyalSecondaryContainer,
+    onSecondaryContainer = DarkOnRoyalSecondaryContainer,
+    tertiary = DarkLightBlueTertiary,
+    onTertiary = DarkOnLightBlueTertiary,
+    tertiaryContainer = DarkLightBlueTertiaryContainer,
+    onTertiaryContainer = DarkOnLightBlueTertiaryContainer,
     background = DarkBackground,
     onBackground = DarkOnBackground,
     surface = DarkSurface,
@@ -39,18 +39,18 @@ private val DarkColorScheme =
 
 private val LightColorScheme =
   lightColorScheme(
-    primary = EmeraldPrimary,
-    onPrimary = OnEmeraldPrimary,
-    primaryContainer = EmeraldPrimaryContainer,
-    onPrimaryContainer = OnEmeraldPrimaryContainer,
-    secondary = GoldSecondary,
-    onSecondary = OnGoldSecondary,
-    secondaryContainer = GoldSecondaryContainer,
-    onSecondaryContainer = OnGoldSecondaryContainer,
-    tertiary = JadeTertiary,
-    onTertiary = OnJadeTertiary,
-    tertiaryContainer = JadeTertiaryContainer,
-    onTertiaryContainer = OnJadeTertiaryContainer,
+    primary = NavyPrimary,
+    onPrimary = OnNavyPrimary,
+    primaryContainer = NavyPrimaryContainer,
+    onPrimaryContainer = OnNavyPrimaryContainer,
+    secondary = RoyalSecondary,
+    onSecondary = OnRoyalSecondary,
+    secondaryContainer = RoyalSecondaryContainer,
+    onSecondaryContainer = OnRoyalSecondaryContainer,
+    tertiary = LightBlueTertiary,
+    onTertiary = OnLightBlueTertiary,
+    tertiaryContainer = LightBlueTertiaryContainer,
+    onTertiaryContainer = OnLightBlueTertiaryContainer,
     background = LightBackground,
     onBackground = LightOnBackground,
     surface = LightSurface,
@@ -73,7 +73,7 @@ val AppShapes =
   )
 
 @Composable
-fun LongrichProTheme(
+fun ProspectManagerTheme(
   themeMode: ThemeMode = ThemeMode.SYSTEM,
   content: @Composable () -> Unit,
 ) {
@@ -92,4 +92,12 @@ fun LongrichProTheme(
     shapes = AppShapes,
     content = content,
   )
+}
+
+@Composable
+fun LongrichProTheme(
+  themeMode: ThemeMode = ThemeMode.SYSTEM,
+  content: @Composable () -> Unit,
+) {
+  ProspectManagerTheme(themeMode = themeMode, content = content)
 }

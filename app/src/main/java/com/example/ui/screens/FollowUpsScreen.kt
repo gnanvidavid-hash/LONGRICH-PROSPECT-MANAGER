@@ -441,7 +441,7 @@ private fun FollowUpFormDialog(
     mutableStateOf(
       initial?.message
         ?: templates.firstOrNull { it.reason == ReminderReason.SUIVI }?.body
-        ?: "Bonjour {nom}, je vous contacte pour votre suivi Longrich."
+        ?: "Bonjour {nom}, je vous contacte pour votre suivi."
     )
   }
   var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -458,7 +458,7 @@ private fun FollowUpFormDialog(
       ) {
         if (members.isNotEmpty()) {
           DropdownSelectorField(
-            label = "Client / Filleul (optionnel)",
+            label = "Prospect / Client (optionnel)",
             selectedLabel =
               selectedMemberId?.let { id -> members.find { it.id == id }?.name }
                 ?: "Saisie manuelle",

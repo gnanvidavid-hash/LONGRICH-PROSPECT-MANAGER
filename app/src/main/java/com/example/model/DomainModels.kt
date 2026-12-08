@@ -174,6 +174,8 @@ data class UserProfile(
   val lastName: String,
   val email: String,
   val country: String,
+  val businessSystem: String = "",
+  val businessSystems: List<String> = emptyList(),
   val role: UserRole = UserRole.USER,
   val active: Boolean = true,
   val isEmailVerified: Boolean = false,
@@ -196,8 +198,10 @@ fun UserAccount.toProfileSummary(): UserProfileSummary =
 
 @Serializable
 data class AppSettings(
-  val displayName: String = "Partenaire Longrich",
+  val displayName: String = "Conseiller",
   val userCountry: String = "",
+  val activeBusinessSystem: String = "",
+  val businessSystems: List<String> = emptyList(),
   val currencySymbol: String = "F",
   val commissionRate: Double = 5.0,
   val cashbackRate: Double = 2.0,
@@ -221,6 +225,7 @@ data class Member(
   val notes: String = "",
   val interestType: InterestType = InterestType.PRODUITS,
   val lastActivityAt: Long = registrationDate,
+  val businessSystem: String = "",
 )
 
 @Serializable

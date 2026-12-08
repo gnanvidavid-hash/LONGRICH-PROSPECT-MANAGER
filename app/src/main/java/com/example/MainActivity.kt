@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +79,7 @@ import com.example.ui.screens.AdminScreen
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.CountryOnboardingScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.DeveloperDiagnosticScreen
 import com.example.ui.screens.FirebaseAuthScreen
 import com.example.ui.screens.FollowUpsScreen
 import com.example.ui.screens.MembersScreen
@@ -105,6 +107,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class AiAssistantRoute(val initialTab: Int = 0)
 @Serializable data object AdminRoute
 @Serializable data object SettingsRoute
+@Serializable data object DeveloperDiagnosticRoute
 
 private data class NavItem(
   val label: String,
@@ -132,11 +135,15 @@ class MainActivity : ComponentActivity() {
       var isCheckingInitialAuth by remember {
         mutableStateOf(authRepository.currentUser() == null)
       }
+      var hasFreshInteractiveLogin by rememberSaveable { mutableStateOf(false) }
       var pendingRegistration by remember { mutableStateOf<PendingRegistration?>(null) }
 
       LaunchedEffect(Unit) {
         if (authRepository.currentUser() == null) {
-          authRepository.attemptAutoSignIn(this@MainActivity)
+          val autoUser = authRepository.attemptAutoSignIn(this@MainActivity)
+          if (autoUser != null) {
+            hasFreshInteractiveLogin = true
+          }
         }
         isCheckingInitialAuth = false
       }
@@ -148,12 +155,21 @@ class MainActivity : ComponentActivity() {
           }
         }
       } else if (currentUser == null) {
+        var showPreAuthDiagnostic by rememberSaveable { mutableStateOf(false) }
         LongrichProTheme {
-          FirebaseAuthScreen(
-            authRepository = authRepository,
-            onPrepareRegistration = { pendingRegistration = it },
-            onAuthSuccess = {},
-          )
+          if (showPreAuthDiagnostic) {
+            DeveloperDiagnosticScreen(
+              onBack = { showPreAuthDiagnostic = false },
+              onNotifyMessage = {},
+            )
+          } else {
+            FirebaseAuthScreen(
+              authRepository = authRepository,
+              onPrepareRegistration = { pendingRegistration = it },
+              onAuthSuccess = { hasFreshInteractiveLogin = true },
+              onOpenDeveloperDiagnostic = { showPreAuthDiagnostic = true },
+            )
+          }
         }
       } else {
         val uid = currentUser!!.uid
@@ -173,6 +189,7 @@ class MainActivity : ComponentActivity() {
                   firestoreDb = db,
                   auth = auth,
                   authRepository = authRepository,
+                  lockOnStartIfPinConfigured = !hasFreshInteractiveLogin,
                 ),
             )
           val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -210,6 +227,7 @@ class MainActivity : ComponentActivity() {
                 country = pending.country,
                 firstName = pending.firstName,
                 lastName = pending.lastName,
+                businessSystem = pending.businessSystem,
               )
               if (pending.verificationEmailSent) {
                 snackbarHostState.showSnackbar(
@@ -284,6 +302,7 @@ class MainActivity : ComponentActivity() {
                       ?: fullNameParts.getOrNull(1).orEmpty(),
                   email = currentUser?.email ?: uiState.userProfile?.email.orEmpty(),
                   initialCountry = uiState.userProfile?.country.orEmpty(),
+                  initialBusinessSystem = uiState.userProfile?.businessSystem.orEmpty(),
                   isSaving = isSavingOnboarding,
                   errorText = onboardingError,
                   onClearError = viewModel::clearOnboardingError,
@@ -308,6 +327,7 @@ class MainActivity : ComponentActivity() {
                   viewModel = viewModel,
                   onSignOut = {
                     pendingRegistration = null
+                    hasFreshInteractiveLogin = false
                     viewModel.signOut(this@MainActivity)
                   },
                 )
@@ -370,7 +390,7 @@ private fun MainAppShell(
         )
         add(
           NavItem(
-            label = "Filleuls",
+            label = "Prospects",
             route = MembersRoute,
             selectedIcon = Icons.Filled.Groups,
             unselectedIcon = Icons.Outlined.Groups,
@@ -587,6 +607,7 @@ private fun MainAppShell(
               onResendVerificationEmail = viewModel::resendVerificationEmail,
               onSendPasswordReset = viewModel::sendCurrentUserPasswordReset,
               onTestAppCheckToken = viewModel::testAppCheckToken,
+              onOpenDeveloperDiagnostic = { navigateTo(DeveloperDiagnosticRoute) },
               onExportBackupJson = viewModel::exportBackupJson,
               onImportBackupJson = viewModel::importBackupJson,
               onExportMembersCsv = viewModel::exportMembersCsv,
@@ -602,6 +623,10 @@ private fun MainAppShell(
               onBack = { navController.popBackStack() },
               onSyncNow = viewModel::syncCloudNow,
               onUpdateIdentity = viewModel::updateAccountIdentity,
+              onAddBusinessSystem = viewModel::addBusinessSystem,
+              onRenameBusinessSystem = viewModel::renameBusinessSystem,
+              onDeleteBusinessSystem = viewModel::deleteBusinessSystem,
+              onSelectBusinessSystem = viewModel::selectActiveBusinessSystem,
               onSetupOrChangePin = viewModel::setupOrChangePin,
               onDisablePin = viewModel::disablePin,
               onLockApp = viewModel::lockApp,
@@ -609,12 +634,19 @@ private fun MainAppShell(
               onResendVerificationEmail = viewModel::resendVerificationEmail,
               onSendPasswordReset = viewModel::sendCurrentUserPasswordReset,
               onCheckAccountSecurity = viewModel::testAppCheckToken,
+              onOpenDeveloperDiagnostic = { navigateTo(DeveloperDiagnosticRoute) },
               onExportBackupJson = viewModel::exportBackupJson,
               onImportBackupJson = viewModel::importBackupJson,
               onExportMembersCsv = viewModel::exportMembersCsv,
               onExportSalesCsv = viewModel::exportSalesCsv,
               onOpenAdmin = { navigateTo(AdminRoute) },
               onSignOut = onSignOut,
+              onNotifyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+            )
+          }
+          composable<DeveloperDiagnosticRoute> {
+            DeveloperDiagnosticScreen(
+              onBack = { navController.popBackStack() },
               onNotifyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
             )
           }

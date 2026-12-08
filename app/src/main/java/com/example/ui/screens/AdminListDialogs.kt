@@ -227,7 +227,7 @@ fun DoubleResetConfirmationDialog(
     text = {
       if (step == 1) {
         Text(
-          "Cette action effacera tous vos filleuls, ventes, produits, retraits, relances et paramètres personnalisés. Pensez à exporter une sauvegarde JSON avant de continuer."
+          "Cette action effacera tous vos prospects, clients, systèmes commerciaux, ventes, produits, retraits, relances et paramètres personnalisés. Pensez à exporter une sauvegarde JSON avant de continuer."
         )
       } else {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

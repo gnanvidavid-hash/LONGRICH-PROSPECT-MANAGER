@@ -109,6 +109,7 @@ fun MembersScreen(
   var query by rememberSaveable { mutableStateOf("") }
   var selectedStatus by rememberSaveable { mutableStateOf<MemberStatus?>(null) }
   var selectedCountry by rememberSaveable { mutableStateOf("Tous") }
+  var selectedBusinessSystem by rememberSaveable { mutableStateOf("Tous") }
   var sortOrder by rememberSaveable { mutableStateOf(MemberSortOrder.DATE_DESC) }
 
   var editingMember by remember { mutableStateOf<Member?>(null) }
@@ -160,6 +161,15 @@ fun MembersScreen(
       val merged = (uiState.countries + uiState.members.map { it.country }).filter { it.isNotBlank() }.distinct()
       listOf("Tous") + merged
     }
+  val systemOptions =
+    remember(uiState.settings.businessSystems, uiState.members) {
+      val merged =
+        (uiState.settings.businessSystems + uiState.members.map { it.businessSystem })
+          .map { it.trim() }
+          .filter { it.isNotBlank() }
+          .distinctBy { it.lowercase() }
+      listOf("Tous") + merged
+    }
   val memberById = remember(uiState.members) { uiState.members.associateBy { it.id } }
   val interactionsByMember =
     remember(uiState.interactions) { uiState.interactions.groupBy { it.memberId } }
@@ -169,7 +179,14 @@ fun MembersScreen(
     }
 
   val filteredMembers =
-    remember(uiState.members, query, selectedStatus, selectedCountry, sortOrder) {
+    remember(
+      uiState.members,
+      query,
+      selectedStatus,
+      selectedCountry,
+      selectedBusinessSystem,
+      sortOrder,
+    ) {
       uiState.members
         .filter { member ->
           val matchesQuery =
@@ -177,12 +194,16 @@ fun MembersScreen(
               member.name.contains(query, ignoreCase = true) ||
               member.whatsappPhone.contains(query, ignoreCase = true) ||
               member.country.contains(query, ignoreCase = true) ||
+              member.businessSystem.contains(query, ignoreCase = true) ||
               member.status.label.contains(query, ignoreCase = true) ||
               member.packLevel.contains(query, ignoreCase = true) ||
               member.notes.contains(query, ignoreCase = true)
           val matchesStatus = selectedStatus == null || member.status == selectedStatus
           val matchesCountry = selectedCountry == "Tous" || member.country == selectedCountry
-          matchesQuery && matchesStatus && matchesCountry
+          val matchesSystem =
+            selectedBusinessSystem == "Tous" ||
+              member.businessSystem.equals(selectedBusinessSystem, ignoreCase = true)
+          matchesQuery && matchesStatus && matchesCountry && matchesSystem
         }
         .let { list ->
           when (sortOrder) {
@@ -207,7 +228,11 @@ fun MembersScreen(
       }
     }
 
-  val hasActiveFilters = query.isNotBlank() || selectedStatus != null || selectedCountry != "Tous"
+  val hasActiveFilters =
+    query.isNotBlank() ||
+      selectedStatus != null ||
+      selectedCountry != "Tous" ||
+      selectedBusinessSystem != "Tous"
 
   Scaffold(
     floatingActionButton = {
@@ -281,7 +306,7 @@ fun MembersScreen(
         OutlinedTextField(
           value = query,
           onValueChange = { query = it },
-          placeholder = { Text("Recherche rapide : nom, téléphone, pays, note...") },
+          placeholder = { Text("Recherche : nom, téléphone, pays, système, note...") },
           leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
           trailingIcon = {
             if (query.isNotEmpty()) {
@@ -341,6 +366,18 @@ fun MembersScreen(
             )
           }
 
+          if (systemOptions.size > 1) {
+            DropdownSelectorField(
+              label = "Système commercial",
+              selectedLabel = selectedBusinessSystem,
+              options = systemOptions,
+              optionLabel = { it },
+              onOptionSelected = { selectedBusinessSystem = it },
+              modifier = Modifier.fillMaxWidth(),
+              testTag = "members_system_filter",
+            )
+          }
+
           if (hasActiveFilters) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -357,6 +394,7 @@ fun MembersScreen(
                   query = ""
                   selectedStatus = null
                   selectedCountry = "Tous"
+                  selectedBusinessSystem = "Tous"
                 }
               ) {
                 Text("Réinitialiser les filtres")
@@ -525,6 +563,8 @@ fun MembersScreen(
       countries = uiState.countries,
       packs = uiState.packs,
       allMembers = uiState.members,
+      businessSystems = uiState.settings.businessSystems,
+      defaultBusinessSystem = uiState.settings.activeBusinessSystem,
       onDismiss = { showFormDialog = false },
       onSave = { saved ->
         onSaveMember(saved)
@@ -681,13 +721,20 @@ private fun MemberCard(
             )
           }
         }
+        if (member.businessSystem.isNotBlank()) {
+          StatusPill(
+            text = member.businessSystem,
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+          )
+        }
         StatusPill(
           text = member.interestType.label,
           containerColor = MaterialTheme.colorScheme.secondaryContainer,
           contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         )
         StatusPill(
-          text = "Pack : ${member.packLevel}",
+          text = "Offre : ${member.packLevel}",
           containerColor = MaterialTheme.colorScheme.primaryContainer,
           contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         )
