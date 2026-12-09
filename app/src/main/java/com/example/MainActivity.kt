@@ -4,21 +4,38 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -29,7 +46,9 @@ import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -38,7 +57,11 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,10 +75,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -71,9 +99,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.data.firebase.AuthRepository
+import com.example.model.ThemeMode
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.UiEvent
+import com.example.ui.components.SplashScreenContent
+import com.example.ui.components.StatusPill
 import com.example.ui.screens.AccountDisabledScreen
 import com.example.ui.screens.AdminScreen
 import com.example.ui.screens.AiAssistantScreen
@@ -89,6 +120,7 @@ import com.example.ui.screens.ProfileLoadErrorScreen
 import com.example.ui.screens.SalesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.LongrichProTheme
+import com.example.ui.theme.StatusWarning
 import com.example.util.Formatters
 import com.example.util.NotificationHelper
 import com.example.util.configureAppCheck
@@ -135,8 +167,14 @@ class MainActivity : ComponentActivity() {
       var isCheckingInitialAuth by remember {
         mutableStateOf(authRepository.currentUser() == null)
       }
+      var minSplashElapsed by rememberSaveable { mutableStateOf(false) }
       var hasFreshInteractiveLogin by rememberSaveable { mutableStateOf(false) }
       var pendingRegistration by remember { mutableStateOf<PendingRegistration?>(null) }
+
+      LaunchedEffect(Unit) {
+        delay(750L)
+        minSplashElapsed = true
+      }
 
       LaunchedEffect(Unit) {
         if (authRepository.currentUser() == null) {
@@ -148,57 +186,70 @@ class MainActivity : ComponentActivity() {
         isCheckingInitialAuth = false
       }
 
-      if (isCheckingInitialAuth) {
-        LongrichProTheme {
-          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+      Box(modifier = Modifier.fillMaxSize()) {
+        if (isCheckingInitialAuth) {
+          LongrichProTheme {
+            SplashScreenContent()
           }
-        }
-      } else if (currentUser == null) {
-        var showPreAuthDiagnostic by rememberSaveable { mutableStateOf(false) }
-        LongrichProTheme {
-          if (showPreAuthDiagnostic) {
-            DeveloperDiagnosticScreen(
-              onBack = { showPreAuthDiagnostic = false },
-              onNotifyMessage = {},
-            )
-          } else {
-            FirebaseAuthScreen(
-              authRepository = authRepository,
-              onPrepareRegistration = { pendingRegistration = it },
-              onAuthSuccess = { hasFreshInteractiveLogin = true },
-              onOpenDeveloperDiagnostic = { showPreAuthDiagnostic = true },
-            )
+        } else if (currentUser == null) {
+          var showPreAuthDiagnostic by rememberSaveable { mutableStateOf(false) }
+          LongrichProTheme {
+            if (showPreAuthDiagnostic) {
+              DeveloperDiagnosticScreen(
+                onBack = { showPreAuthDiagnostic = false },
+                onNotifyMessage = {},
+              )
+            } else {
+              FirebaseAuthScreen(
+                authRepository = authRepository,
+                onPrepareRegistration = { pendingRegistration = it },
+                onAuthSuccess = { hasFreshInteractiveLogin = true },
+                onOpenDeveloperDiagnostic = { showPreAuthDiagnostic = true },
+              )
+            }
           }
-        }
-      } else {
-        val uid = currentUser!!.uid
-        var profileRetryKey by remember(uid) { mutableIntStateOf(0) }
+          AnimatedVisibility(
+            visible = !minSplashElapsed,
+            exit = fadeOut(animationSpec = tween(240)),
+          ) {
+            LongrichProTheme { SplashScreenContent() }
+          }
+        } else {
+          val uid = currentUser!!.uid
+          var profileRetryKey by remember(uid) { mutableIntStateOf(0) }
+          var profileReadyForSplash by remember(uid) { mutableStateOf(false) }
 
-        key(uid, profileRetryKey) {
-          val db = remember(uid) {
-            FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
-          }
-          val viewModel: MainViewModel =
-            viewModel(
-              key = "$uid:$profileRetryKey",
-              factory =
-                MainViewModel.factory(
-                  currentUserId = uid,
-                  appContext = appContext,
-                  firestoreDb = db,
-                  auth = auth,
-                  authRepository = authRepository,
-                  lockOnStartIfPinConfigured = !hasFreshInteractiveLogin,
-                ),
-            )
-          val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-          val pinError by viewModel.pinError.collectAsStateWithLifecycle()
-          val onboardingError by viewModel.onboardingError.collectAsStateWithLifecycle()
-          val isSavingOnboarding by viewModel.isSavingOnboarding.collectAsStateWithLifecycle()
-          val appCheckTestStatus by viewModel.appCheckTestStatus.collectAsStateWithLifecycle()
-          val snackbarHostState = remember { SnackbarHostState() }
-          val lifecycleOwner = LocalLifecycleOwner.current
+          key(uid, profileRetryKey) {
+            val db = remember(uid) {
+              FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
+            }
+            val viewModel: MainViewModel =
+              viewModel(
+                key = "$uid:$profileRetryKey",
+                factory =
+                  MainViewModel.factory(
+                    currentUserId = uid,
+                    appContext = appContext,
+                    firestoreDb = db,
+                    auth = auth,
+                    authRepository = authRepository,
+                    lockOnStartIfPinConfigured = !hasFreshInteractiveLogin,
+                  ),
+              )
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val pinError by viewModel.pinError.collectAsStateWithLifecycle()
+            val pinLockoutSeconds by viewModel.pinLockoutSeconds.collectAsStateWithLifecycle()
+            val onboardingError by viewModel.onboardingError.collectAsStateWithLifecycle()
+            val isSavingOnboarding by viewModel.isSavingOnboarding.collectAsStateWithLifecycle()
+            val appCheckTestStatus by viewModel.appCheckTestStatus.collectAsStateWithLifecycle()
+            val snackbarHostState = remember { SnackbarHostState() }
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            LaunchedEffect(uiState.isProfileLoaded) {
+              if (uiState.isProfileLoaded) {
+                profileReadyForSplash = true
+              }
+            }
 
           LaunchedEffect(viewModel) {
             viewModel.events.collect { event ->
@@ -268,69 +319,78 @@ class MainActivity : ComponentActivity() {
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
           }
 
-          LongrichProTheme(themeMode = uiState.settings.themeMode) {
-            when {
-              !uiState.isProfileLoaded -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                  CircularProgressIndicator()
+            LongrichProTheme(themeMode = uiState.settings.themeMode) {
+              Box(modifier = Modifier.fillMaxSize()) {
+                when {
+                  !uiState.isProfileLoaded -> {
+                    SplashScreenContent()
+                  }
+                  uiState.isAccountDisabled -> {
+                    AccountDisabledScreen(
+                      email = uiState.userProfile?.email ?: currentUser?.email.orEmpty(),
+                      onSignOut = { viewModel.signOut(this@MainActivity) },
+                    )
+                  }
+                  uiState.profileError != null && uiState.userProfile == null -> {
+                    ProfileLoadErrorScreen(
+                      errorMessage = uiState.profileError!!,
+                      onRetry = { profileRetryKey++ },
+                      onSignOut = { viewModel.signOut(this@MainActivity) },
+                    )
+                  }
+                  uiState.needsCountryOnboarding -> {
+                    val fullNameParts =
+                      (currentUser?.displayName ?: uiState.userProfile?.displayName ?: "")
+                        .trim()
+                        .split(Regex("\\s+"), limit = 2)
+                    CountryOnboardingScreen(
+                      defaultFirstName =
+                        uiState.userProfile?.firstName?.ifBlank { null }
+                          ?: fullNameParts.getOrNull(0).orEmpty(),
+                      defaultLastName =
+                        uiState.userProfile?.lastName?.ifBlank { null }
+                          ?: fullNameParts.getOrNull(1).orEmpty(),
+                      email = currentUser?.email ?: uiState.userProfile?.email.orEmpty(),
+                      initialCountry = uiState.userProfile?.country.orEmpty(),
+                      initialBusinessSystem = uiState.userProfile?.businessSystem.orEmpty(),
+                      isSaving = isSavingOnboarding,
+                      errorText = onboardingError,
+                      onClearError = viewModel::clearOnboardingError,
+                      onSubmit = viewModel::completeCountryOnboarding,
+                      onSignOut = { viewModel.signOut(this@MainActivity) },
+                    )
+                  }
+                  uiState.isPinLocked -> {
+                    PinLockScreen(
+                      userProfile = uiState.userProfile,
+                      pinError = pinError,
+                      lockoutSeconds = pinLockoutSeconds,
+                      onUnlockWithPin = viewModel::unlockWithPin,
+                      onClearPinError = viewModel::clearPinError,
+                      onSignOut = { viewModel.signOut(this@MainActivity) },
+                    )
+                  }
+                  else -> {
+                    MainAppShell(
+                      uiState = uiState,
+                      appCheckTestStatus = appCheckTestStatus,
+                      snackbarHostState = snackbarHostState,
+                      viewModel = viewModel,
+                      onSignOut = {
+                        pendingRegistration = null
+                        hasFreshInteractiveLogin = false
+                        viewModel.signOut(this@MainActivity)
+                      },
+                    )
+                  }
                 }
-              }
-              uiState.isAccountDisabled -> {
-                AccountDisabledScreen(
-                  email = uiState.userProfile?.email ?: currentUser?.email.orEmpty(),
-                  onSignOut = { viewModel.signOut(this@MainActivity) },
-                )
-              }
-              uiState.profileError != null && uiState.userProfile == null -> {
-                ProfileLoadErrorScreen(
-                  errorMessage = uiState.profileError!!,
-                  onRetry = { profileRetryKey++ },
-                  onSignOut = { viewModel.signOut(this@MainActivity) },
-                )
-              }
-              uiState.needsCountryOnboarding -> {
-                val fullNameParts =
-                  (currentUser?.displayName ?: uiState.userProfile?.displayName ?: "")
-                    .trim()
-                    .split(Regex("\\s+"), limit = 2)
-                CountryOnboardingScreen(
-                  defaultFirstName =
-                    uiState.userProfile?.firstName?.ifBlank { null }
-                      ?: fullNameParts.getOrNull(0).orEmpty(),
-                  defaultLastName =
-                    uiState.userProfile?.lastName?.ifBlank { null }
-                      ?: fullNameParts.getOrNull(1).orEmpty(),
-                  email = currentUser?.email ?: uiState.userProfile?.email.orEmpty(),
-                  initialCountry = uiState.userProfile?.country.orEmpty(),
-                  initialBusinessSystem = uiState.userProfile?.businessSystem.orEmpty(),
-                  isSaving = isSavingOnboarding,
-                  errorText = onboardingError,
-                  onClearError = viewModel::clearOnboardingError,
-                  onSubmit = viewModel::completeCountryOnboarding,
-                  onSignOut = { viewModel.signOut(this@MainActivity) },
-                )
-              }
-              uiState.isPinLocked -> {
-                PinLockScreen(
-                  userProfile = uiState.userProfile,
-                  pinError = pinError,
-                  onUnlockWithPin = viewModel::unlockWithPin,
-                  onClearPinError = viewModel::clearPinError,
-                  onSignOut = { viewModel.signOut(this@MainActivity) },
-                )
-              }
-              else -> {
-                MainAppShell(
-                  uiState = uiState,
-                  appCheckTestStatus = appCheckTestStatus,
-                  snackbarHostState = snackbarHostState,
-                  viewModel = viewModel,
-                  onSignOut = {
-                    pendingRegistration = null
-                    hasFreshInteractiveLogin = false
-                    viewModel.signOut(this@MainActivity)
-                  },
-                )
+
+                AnimatedVisibility(
+                  visible = !minSplashElapsed || !profileReadyForSplash,
+                  exit = fadeOut(animationSpec = tween(240)),
+                ) {
+                  SplashScreenContent()
+                }
               }
             }
           }
@@ -340,6 +400,7 @@ class MainActivity : ComponentActivity() {
   }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainAppShell(
   uiState: MainUiState,
@@ -354,7 +415,13 @@ private fun MainAppShell(
   val navBackStackEntry by navController.currentBackStackEntryAsState()
   val currentDestination = navBackStackEntry?.destination
   val aiState by viewModel.aiState.collectAsStateWithLifecycle()
+  val focusProspectSearchSignal by viewModel.focusProspectSearchSignal.collectAsStateWithLifecycle()
+  val openReportsSignal by viewModel.openReportsSignal.collectAsStateWithLifecycle()
   val dueCount = uiState.dashboardKpis.dueTodayOrOverdueCount
+
+  val isSubScreen =
+    currentDestination?.hasRoute(SettingsRoute::class) == true ||
+      currentDestination?.hasRoute(DeveloperDiagnosticRoute::class) == true
 
   val firstDueClientName = remember(uiState.followUps) {
     val todayEnd = Formatters.endOfDayMillis()
@@ -444,7 +511,7 @@ private fun MainAppShell(
     navController.navigate(route) {
       popUpTo(navController.graph.findStartDestination().id) { saveState = true }
       launchSingleTop = true
-      restoreState = route !is AiAssistantRoute
+      restoreState = true
     }
   }
 
@@ -469,33 +536,141 @@ private fun MainAppShell(
     Scaffold(
       contentWindowInsets = WindowInsets.safeDrawing,
       snackbarHost = { SnackbarHost(snackbarHostState) },
-      bottomBar = {
-        if (!useRail) {
-          NavigationBar {
-            navItems.forEach { item ->
-              val selected = currentDestination?.hasRoute(item.route::class) == true
-              NavigationBarItem(
-                selected = selected,
-                onClick = { navigateTo(item.route) },
-                icon = {
-                  NavIconWithBadge(
-                    icon = if (selected) item.selectedIcon else item.unselectedIcon,
-                    label = item.label,
-                    badgeCount = item.badgeCount,
+      topBar = {
+        if (!isSubScreen) {
+          Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp,
+            shadowElevation = 2.dp,
+          ) {
+            TopAppBar(
+              colors =
+                TopAppBarDefaults.topAppBarColors(
+                  containerColor = Color.Transparent,
+                  titleContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+              title = {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Image(
+                    painter = painterResource(id = R.drawable.img_prospect_manager_logo),
+                    contentDescription = "Logo Prospect Manager",
+                    contentScale = ContentScale.Crop,
+                    modifier =
+                      Modifier.size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .testTag("topbar_logo"),
                   )
-                },
-                label = {
-                  Text(text = item.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                },
-                modifier = Modifier.testTag(item.testTag),
-              )
+                  Column {
+                    Text(
+                      text = "Prospect Manager",
+                      style = MaterialTheme.typography.titleMedium,
+                      fontWeight = FontWeight.Bold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    val subtitle =
+                      uiState.settings.activeBusinessSystem.takeIf { it.isNotBlank() }
+                        ?: uiState.userProfile?.country?.takeIf { it.isNotBlank() }
+                        ?: "Multi-secteurs"
+                    Text(
+                      text = subtitle,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.primary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+              },
+              actions = {
+                if (!uiState.isOnline) {
+                  StatusPill(
+                    text = "Hors ligne",
+                    containerColor = StatusWarning.copy(alpha = 0.16f),
+                    contentColor = StatusWarning,
+                    modifier = Modifier.padding(end = 4.dp).testTag("topbar_offline_badge"),
+                  )
+                } else if (uiState.isSyncingCloud) {
+                  CircularProgressIndicator(
+                    modifier = Modifier.padding(end = 8.dp).size(18.dp),
+                    strokeWidth = 2.dp,
+                  )
+                }
+                IconButton(
+                  onClick = viewModel::cycleThemeMode,
+                  modifier =
+                    Modifier.minimumInteractiveComponentSize().testTag("topbar_theme_btn"),
+                ) {
+                  Icon(
+                    imageVector =
+                      when (uiState.settings.themeMode) {
+                        ThemeMode.DARK -> Icons.Filled.LightMode
+                        else -> Icons.Filled.DarkMode
+                      },
+                    contentDescription = "Changer le thème",
+                  )
+                }
+                IconButton(
+                  onClick = { navigateTo(SettingsRoute) },
+                  modifier =
+                    Modifier.minimumInteractiveComponentSize().testTag("topbar_settings_btn"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = "Paramètres",
+                  )
+                }
+              },
+            )
+          }
+        }
+      },
+      bottomBar = {
+        if (!useRail && !isSubScreen) {
+          Surface(
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+          ) {
+            NavigationBar(
+              containerColor = Color.Transparent,
+              windowInsets = WindowInsets.navigationBars,
+            ) {
+              navItems.forEach { item ->
+                val selected = currentDestination?.hasRoute(item.route::class) == true
+                NavigationBarItem(
+                  selected = selected,
+                  onClick = { navigateTo(item.route) },
+                  icon = {
+                    NavIconWithBadge(
+                      icon = if (selected) item.selectedIcon else item.unselectedIcon,
+                      label = item.label,
+                      badgeCount = item.badgeCount,
+                    )
+                  },
+                  label = {
+                    Text(
+                      text = item.label,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      style = MaterialTheme.typography.labelSmall,
+                    )
+                  },
+                  modifier = Modifier.testTag(item.testTag),
+                )
+              }
             }
           }
         }
       },
     ) { innerPadding ->
       Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-        if (useRail) {
+        if (useRail && !isSubScreen) {
           NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
             navItems.forEach { item ->
               val selected = currentDestination?.hasRoute(item.route::class) == true
@@ -519,6 +694,8 @@ private fun MainAppShell(
         NavHost(
           navController = navController,
           startDestination = DashboardRoute,
+          enterTransition = { fadeIn(animationSpec = tween(180)) },
+          exitTransition = { fadeOut(animationSpec = tween(140)) },
           modifier = Modifier.weight(1f).fillMaxSize(),
         ) {
           composable<DashboardRoute> {
@@ -538,13 +715,26 @@ private fun MainAppShell(
               onOpenFollowUps = { navigateTo(FollowUpsRoute) },
               onOpenSales = { navigateTo(SalesRoute) },
               onOpenAiAssistant = { navigateTo(AiAssistantRoute(initialTab = 0)) },
-              onOpenReports = { navigateTo(AiAssistantRoute(initialTab = 1)) },
+              onOpenReports = {
+                viewModel.triggerOpenReports()
+                navigateTo(AiAssistantRoute(initialTab = 1))
+              },
               onMarkFollowUpDone = viewModel::markFollowUpDone,
+              onSaveMember = viewModel::upsertMember,
+              onAddInteraction = viewModel::addMemberInteraction,
+              onSaveFollowUp = viewModel::upsertFollowUp,
+              onOpenSearchProspects = {
+                viewModel.triggerProspectSearchFocus()
+                navigateTo(MembersRoute)
+              },
+              onSelectBusinessSystem = viewModel::selectActiveBusinessSystem,
+              onNotifyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
             )
           }
           composable<MembersRoute> {
             MembersScreen(
               uiState = uiState,
+              focusSearchSignal = focusProspectSearchSignal,
               onSaveMember = viewModel::upsertMember,
               onDeleteMember = viewModel::deleteMember,
               onConvertMemberToClient = viewModel::convertMemberToClient,
@@ -585,6 +775,7 @@ private fun MainAppShell(
               uiState = uiState,
               aiState = aiState,
               initialTab = args.initialTab,
+              openReportsSignal = openReportsSignal,
               onGenerateAi = viewModel::generateAiResponse,
               onCreateFollowUp = viewModel::upsertFollowUp,
               onNotifyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },

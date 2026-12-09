@@ -264,17 +264,81 @@ class LocalBusinessRepository(
   override fun hasPinForUser(uid: String): Flow<Boolean> = preferencesStore.hasPinForUidFlow(uid)
 
   override suspend fun setPinForUser(uid: String, pin: String) {
+    require(pin.length in 4..6 && pin.all { it.isDigit() }) {
+      "Le code PIN doit contenir entre 4 et 6 chiffres."
+    }
     val salt = PasswordHasher.generateSalt()
     val hash = PasswordHasher.hashPassword(pin, salt)
     preferencesStore.savePinForUid(uid, hash, salt)
     preferencesStore.setAppLocked(false)
-    logAction("Code PIN configuré", "Verrouillage rapide par code PIN à 5 chiffres activé.")
+    logAction(
+      "Code PIN configuré",
+      "Verrouillage rapide par code PIN (${pin.length} chiffres) activé.",
+    )
   }
 
-  override suspend fun verifyPinForUser(uid: String, pin: String): Boolean {
-    if (pin.length != 5 || !pin.all { it.isDigit() }) return false
-    val (hash, salt) = preferencesStore.getPinForUidOnce(uid) ?: return false
-    return PasswordHasher.verifyPassword(pin, salt, hash)
+  override suspend fun verifyPinForUser(uid: String, pin: String): Boolean =
+    verifyPinWithProtection(uid, pin) is PinVerifyResult.Success
+
+  override suspend fun getPinLockoutRemainingSeconds(uid: String, nowMillis: Long): Long {
+    val snapshot = preferencesStore.getPinLockSnapshotOnce(uid) ?: return 0L
+    if (snapshot.lockedUntilMillis <= nowMillis) return 0L
+    return ((snapshot.lockedUntilMillis - nowMillis + 999L) / 1000L).coerceAtLeast(1L)
+  }
+
+  override suspend fun verifyPinWithProtection(
+    uid: String,
+    pin: String,
+    nowMillis: Long,
+  ): PinVerifyResult {
+    val snapshot =
+      preferencesStore.getPinLockSnapshotOnce(uid)
+        ?: return PinVerifyResult.Invalid(
+          attemptsRemaining = 0,
+          message = "Aucun code PIN configuré pour ce compte.",
+        )
+
+    if (snapshot.lockedUntilMillis > nowMillis) {
+      val remainingSec =
+        ((snapshot.lockedUntilMillis - nowMillis + 999L) / 1000L).coerceAtLeast(1L)
+      return PinVerifyResult.LockedOut(
+        remainingSeconds = remainingSec,
+        message = "Trop de tentatives. Patientez $remainingSec s avant de réessayer.",
+      )
+    }
+
+    if (pin.length !in 4..6 || !pin.all { it.isDigit() }) {
+      val remaining =
+        (PreferencesStore.MAX_PIN_ATTEMPTS_BEFORE_LOCKOUT - snapshot.failedAttempts).coerceAtLeast(1)
+      return PinVerifyResult.Invalid(
+        attemptsRemaining = remaining,
+        message = "Saisissez un code PIN de 4 à 6 chiffres.",
+      )
+    }
+
+    if (PasswordHasher.verifyPassword(pin, snapshot.salt, snapshot.hash)) {
+      preferencesStore.resetPinFailures(uid)
+      return PinVerifyResult.Success
+    }
+
+    val updated = preferencesStore.recordPinAttemptFailure(uid, nowMillis)
+    if (updated != null && updated.lockedUntilMillis > nowMillis) {
+      val remainingSec =
+        ((updated.lockedUntilMillis - nowMillis + 999L) / 1000L).coerceAtLeast(1L)
+      return PinVerifyResult.LockedOut(
+        remainingSeconds = remainingSec,
+        message = "Trop de tentatives incorrectes. Patientez $remainingSec s.",
+      )
+    }
+
+    val attemptsUsed = (updated?.failedAttempts ?: (snapshot.failedAttempts + 1)) %
+      PreferencesStore.MAX_PIN_ATTEMPTS_BEFORE_LOCKOUT
+    val remaining =
+      (PreferencesStore.MAX_PIN_ATTEMPTS_BEFORE_LOCKOUT - attemptsUsed).coerceAtLeast(1)
+    return PinVerifyResult.Invalid(
+      attemptsRemaining = remaining,
+      message = "Code PIN incorrect ($remaining essai(s) restant(s)).",
+    )
   }
 
   override suspend fun clearPinForUser(uid: String) {

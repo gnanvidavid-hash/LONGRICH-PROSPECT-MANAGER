@@ -1395,7 +1395,7 @@ private fun AdminSecurityAndJournalTab(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-              Text("Verrouillage PIN (5 chiffres)", style = MaterialTheme.typography.titleMedium)
+              Text("Verrouillage PIN (4 à 6 chiffres)", style = MaterialTheme.typography.titleMedium)
             }
             StatusPill(
               text = if (uiState.hasPin) "PIN actif" else "Non configuré",
@@ -1412,15 +1412,15 @@ private fun AdminSecurityAndJournalTab(
           ) {
             OutlinedTextField(
               value = newPin,
-              onValueChange = { newPin = it.filter { ch -> ch.isDigit() }.take(5) },
-              label = { Text("Nouveau PIN (5 chiffres)") },
+              onValueChange = { newPin = it.filter { ch -> ch.isDigit() }.take(6) },
+              label = { Text("Nouveau PIN (4-6)") },
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
               singleLine = true,
               modifier = Modifier.weight(1f).testTag("change_pin_new"),
             )
             OutlinedTextField(
               value = confirmNewPin,
-              onValueChange = { confirmNewPin = it.filter { ch -> ch.isDigit() }.take(5) },
+              onValueChange = { confirmNewPin = it.filter { ch -> ch.isDigit() }.take(6) },
               label = { Text("Confirmer PIN") },
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
               singleLine = true,
@@ -1437,6 +1437,7 @@ private fun AdminSecurityAndJournalTab(
                 newPin = ""
                 confirmNewPin = ""
               },
+              enabled = newPin.length in 4..6 && newPin == confirmNewPin,
               modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("save_pin_btn"),
             ) {
               Text("Enregistrer le PIN")

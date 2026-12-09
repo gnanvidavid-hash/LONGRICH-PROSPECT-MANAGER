@@ -422,7 +422,7 @@ private fun FollowUpCard(
 }
 
 @Composable
-private fun FollowUpFormDialog(
+fun FollowUpFormDialog(
   initial: FollowUp?,
   members: List<Member>,
   templates: List<MessageTemplate>,

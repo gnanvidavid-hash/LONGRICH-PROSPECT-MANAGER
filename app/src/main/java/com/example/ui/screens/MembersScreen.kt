@@ -53,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -91,6 +94,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun MembersScreen(
   uiState: MainUiState,
+  focusSearchSignal: Int = 0,
   onSaveMember: (Member) -> Unit,
   onDeleteMember: (Long) -> Unit,
   onConvertMemberToClient: (Member) -> Unit,
@@ -104,6 +108,7 @@ fun MembersScreen(
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val searchFocusRequester = remember { FocusRequester() }
 
   var selectedSection by rememberSaveable { mutableIntStateOf(0) }
   var query by rememberSaveable { mutableStateOf("") }
@@ -111,6 +116,13 @@ fun MembersScreen(
   var selectedCountry by rememberSaveable { mutableStateOf("Tous") }
   var selectedBusinessSystem by rememberSaveable { mutableStateOf("Tous") }
   var sortOrder by rememberSaveable { mutableStateOf(MemberSortOrder.DATE_DESC) }
+
+  LaunchedEffect(focusSearchSignal) {
+    if (focusSearchSignal > 0) {
+      selectedSection = 0
+      runCatching { searchFocusRequester.requestFocus() }
+    }
+  }
 
   var editingMember by remember { mutableStateOf<Member?>(null) }
   var showFormDialog by remember { mutableStateOf(false) }
@@ -316,7 +328,10 @@ fun MembersScreen(
             }
           },
           singleLine = true,
-          modifier = Modifier.fillMaxWidth().testTag("members_search_input"),
+          modifier =
+            Modifier.fillMaxWidth()
+              .focusRequester(searchFocusRequester)
+              .testTag("members_search_input"),
         )
 
         if (selectedSection == 0) {

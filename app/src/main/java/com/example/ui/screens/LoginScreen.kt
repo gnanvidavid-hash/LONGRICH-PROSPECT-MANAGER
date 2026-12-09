@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -236,7 +238,7 @@ fun FirebaseAuthScreen(
   AuthBackdrop(
     icon = {
       Image(
-        painter = painterResource(id = R.drawable.img_prospect_logo_1796762938895),
+        painter = painterResource(id = R.drawable.img_prospect_manager_logo),
         contentDescription = "Logo Prospect Manager",
         contentScale = ContentScale.Crop,
         modifier = Modifier.size(84.dp).clip(RoundedCornerShape(24.dp)),
@@ -436,12 +438,20 @@ fun FirebaseAuthScreen(
               signupBusinessSystem = it
               errorMessage = null
             },
-            label = { Text("Entreprise ou système commercial (optionnel)") },
-            placeholder = { Text("Ex : Longrich, Tasly, NOE, Immobilier, Services...") },
+            label = { Text("Entreprise ou secteur d'activité (optionnel)") },
+            placeholder = { Text("Ex : Longrich, Tasly, Immobilier, Assurance...") },
             leadingIcon = { Icon(Icons.Filled.BusinessCenter, contentDescription = null) },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("signup_business_system_input"),
+          )
+
+          SectorQuickChips(
+            selectedSector = signupBusinessSystem,
+            onSelectSector = {
+              signupBusinessSystem = it
+              errorMessage = null
+            },
           )
 
           Row(
@@ -704,7 +714,7 @@ fun CountryOnboardingScreen(
   AuthBackdrop(
     icon = {
       Image(
-        painter = painterResource(id = R.drawable.img_prospect_logo_1796762938895),
+        painter = painterResource(id = R.drawable.img_prospect_manager_logo),
         contentDescription = "Logo Prospect Manager",
         contentScale = ContentScale.Crop,
         modifier = Modifier.size(84.dp).clip(RoundedCornerShape(24.dp)),
@@ -755,12 +765,20 @@ fun CountryOnboardingScreen(
             businessSystem = it
             if (errorText != null) onClearError()
           },
-          label = { Text("Entreprise ou système commercial (optionnel)") },
-          placeholder = { Text("Ex : Longrich, Tasly, NOE, Immobilier, Services...") },
+          label = { Text("Entreprise ou secteur d'activité (optionnel)") },
+          placeholder = { Text("Ex : Longrich, Tasly, Immobilier, Assurance...") },
           leadingIcon = { Icon(Icons.Filled.BusinessCenter, contentDescription = null) },
           singleLine = true,
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
           modifier = Modifier.fillMaxWidth().testTag("onboarding_business_system_input"),
+        )
+
+        SectorQuickChips(
+          selectedSector = businessSystem,
+          onSelectSector = {
+            businessSystem = it
+            if (errorText != null) onClearError()
+          },
         )
 
         Row(
@@ -838,6 +856,7 @@ fun CountryOnboardingScreen(
 fun PinLockScreen(
   userProfile: UserProfile?,
   pinError: String?,
+  lockoutSeconds: Long = 0L,
   onUnlockWithPin: (String) -> Unit,
   onClearPinError: () -> Unit,
   onSignOut: () -> Unit,
@@ -854,7 +873,7 @@ fun PinLockScreen(
         modifier = Modifier.padding(16.dp).size(36.dp),
       )
     },
-    subtitle = "Session connectée • Déverrouillez avec votre code PIN à 5 chiffres",
+    subtitle = "Session protégée • Déverrouillez avec votre code PIN (4 à 6 chiffres)",
   ) {
     Card(
       modifier = Modifier.fillMaxWidth(),
@@ -906,6 +925,7 @@ fun PinLockScreen(
           pin = pin,
           pinVisible = pinVisible,
           authError = pinError,
+          lockoutSeconds = lockoutSeconds,
           onTogglePinVisibility = { pinVisible = !pinVisible },
           onPinChange = { updated ->
             pin = updated
@@ -1119,21 +1139,65 @@ private fun AuthBackdrop(
 }
 
 @Composable
-private fun PinKeypadSection(
+private fun SectorQuickChips(
+  selectedSector: String,
+  onSelectSector: (String) -> Unit,
+) {
+  val suggestions =
+    listOf(
+      "Longrich",
+      "Tasly",
+      "NOE",
+      "Commerce",
+      "Immobilier",
+      "Assurance",
+      "Services",
+      "Formation",
+    )
+  Row(
+    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    suggestions.forEach { sector ->
+      val selected = selectedSector.equals(sector, ignoreCase = true)
+      FilterChip(
+        selected = selected,
+        onClick = { onSelectSector(if (selected) "" else sector) },
+        label = { Text(sector, style = MaterialTheme.typography.labelSmall) },
+      )
+    }
+  }
+}
+
+@Composable
+fun PinKeypadSection(
   pin: String,
   pinVisible: Boolean,
   authError: String?,
+  lockoutSeconds: Long = 0L,
   onTogglePinVisibility: () -> Unit,
   onPinChange: (String) -> Unit,
   onSubmitPin: (String) -> Unit,
 ) {
+  val isLockedOut = lockoutSeconds > 0L
+
   Row(
     modifier = Modifier.fillMaxWidth(),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Text(text = "Code PIN (5 chiffres)", style = MaterialTheme.typography.titleMedium)
-    IconButton(onClick = onTogglePinVisibility) {
+    Column {
+      Text(text = "Code PIN (4 à 6 chiffres)", style = MaterialTheme.typography.titleMedium)
+      Text(
+        text = "Code local confidentiel • Appuyez sur Valider dès 4 chiffres",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    IconButton(
+      onClick = onTogglePinVisibility,
+      modifier = Modifier.minimumInteractiveComponentSize().testTag("pin_visibility_toggle"),
+    ) {
       Icon(
         imageVector = if (pinVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
         contentDescription = "Afficher/Masquer le PIN",
@@ -1142,23 +1206,30 @@ private fun PinKeypadSection(
   }
 
   Row(
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    repeat(5) { index ->
+    repeat(6) { index ->
       val filled = index < pin.length
+      val isOptionalSlot = index >= 4
       Surface(
         shape = RoundedCornerShape(12.dp),
         color =
-          if (filled) MaterialTheme.colorScheme.primaryContainer
-          else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+          when {
+            filled -> MaterialTheme.colorScheme.primaryContainer
+            isOptionalSlot -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+          },
         border =
           BorderStroke(
-            1.5.dp,
-            if (filled) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outline,
+            if (filled) 1.5.dp else 1.dp,
+            when {
+              filled -> MaterialTheme.colorScheme.primary
+              isOptionalSlot -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+              else -> MaterialTheme.colorScheme.outline
+            },
           ),
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier.size(44.dp).testTag("pin_slot_$index"),
       ) {
         Box(contentAlignment = Alignment.Center) {
           if (filled) {
@@ -1173,7 +1244,7 @@ private fun PinKeypadSection(
               Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(12.dp),
+                modifier = Modifier.size(11.dp),
               ) {}
             }
           }
@@ -1182,12 +1253,28 @@ private fun PinKeypadSection(
     }
   }
 
-  if (authError != null) {
+  if (isLockedOut) {
+    Surface(
+      shape = RoundedCornerShape(12.dp),
+      color = MaterialTheme.colorScheme.errorContainer,
+      modifier = Modifier.fillMaxWidth().testTag("pin_lockout_banner"),
+    ) {
+      Text(
+        text = "Trop de tentatives. Déverrouillage bloqué pendant ${lockoutSeconds}s.",
+        color = MaterialTheme.colorScheme.onErrorContainer,
+        style = MaterialTheme.typography.bodySmall,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      )
+    }
+  } else if (authError != null) {
     Text(
       text = authError,
       color = MaterialTheme.colorScheme.error,
       style = MaterialTheme.typography.bodySmall,
       textAlign = TextAlign.Center,
+      modifier = Modifier.testTag("pin_error_text"),
     )
   }
 
@@ -1206,14 +1293,15 @@ private fun PinKeypadSection(
         rowDigits.forEach { digit ->
           FilledTonalButton(
             onClick = {
-              if (pin.length < 5) {
+              if (!isLockedOut && pin.length < 6) {
                 val updated = pin + digit
                 onPinChange(updated)
-                if (updated.length == 5) {
+                if (updated.length == 6) {
                   onSubmitPin(updated)
                 }
               }
             },
+            enabled = !isLockedOut,
             modifier = Modifier.weight(1f).height(54.dp).testTag("pin_key_$digit"),
             shape = RoundedCornerShape(14.dp),
           ) {
@@ -1228,6 +1316,7 @@ private fun PinKeypadSection(
     ) {
       FilledTonalButton(
         onClick = { if (pin.isNotEmpty()) onPinChange(pin.dropLast(1)) },
+        enabled = !isLockedOut && pin.isNotEmpty(),
         modifier = Modifier.weight(1f).height(54.dp).testTag("pin_key_backspace"),
         shape = RoundedCornerShape(14.dp),
       ) {
@@ -1238,14 +1327,15 @@ private fun PinKeypadSection(
       }
       FilledTonalButton(
         onClick = {
-          if (pin.length < 5) {
+          if (!isLockedOut && pin.length < 6) {
             val updated = pin + "0"
             onPinChange(updated)
-            if (updated.length == 5) {
+            if (updated.length == 6) {
               onSubmitPin(updated)
             }
           }
         },
+        enabled = !isLockedOut,
         modifier = Modifier.weight(1f).height(54.dp).testTag("pin_key_0"),
         shape = RoundedCornerShape(14.dp),
       ) {
@@ -1253,7 +1343,7 @@ private fun PinKeypadSection(
       }
       Button(
         onClick = { onSubmitPin(pin) },
-        enabled = pin.length == 5,
+        enabled = !isLockedOut && pin.length in 4..6,
         modifier = Modifier.weight(1f).height(54.dp).testTag("pin_key_submit"),
         shape = RoundedCornerShape(14.dp),
       ) {

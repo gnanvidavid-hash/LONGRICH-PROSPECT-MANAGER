@@ -26,6 +26,12 @@ sealed interface PinLoginResult {
   data object InvalidPin : PinLoginResult
 }
 
+sealed interface PinVerifyResult {
+  data object Success : PinVerifyResult
+  data class Invalid(val attemptsRemaining: Int, val message: String) : PinVerifyResult
+  data class LockedOut(val remainingSeconds: Long, val message: String) : PinVerifyResult
+}
+
 /**
  * Storage abstraction layer combining Room/DataStore offline responsiveness with
  * Cloud Firestore per-user synchronization.
@@ -59,6 +65,15 @@ interface BusinessDataSource {
   fun hasPinForUser(uid: String): Flow<Boolean>
   suspend fun setPinForUser(uid: String, pin: String)
   suspend fun verifyPinForUser(uid: String, pin: String): Boolean
+  suspend fun verifyPinWithProtection(
+    uid: String,
+    pin: String,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): PinVerifyResult
+  suspend fun getPinLockoutRemainingSeconds(
+    uid: String,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): Long
   suspend fun clearPinForUser(uid: String)
   suspend fun setAppLocked(locked: Boolean)
 

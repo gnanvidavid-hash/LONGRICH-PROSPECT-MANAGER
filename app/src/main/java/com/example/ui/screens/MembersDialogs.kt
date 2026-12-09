@@ -218,18 +218,23 @@ fun MemberFormDialog(
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("member_business_system_input"),
         )
-        if (businessSystems.isNotEmpty()) {
-          Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            businessSystems.forEach { sys ->
-              FilterChip(
-                selected = businessSystem.equals(sys, ignoreCase = true),
-                onClick = { businessSystem = sys },
-                label = { Text(sys) },
-              )
-            }
+        val systemChips =
+          remember(businessSystems) {
+            (businessSystems + listOf("Longrich", "Tasly", "NOE", "Commerce", "Immobilier", "Assurance", "Services", "Formation"))
+              .map { it.trim() }
+              .filter { it.isNotBlank() }
+              .distinctBy { it.lowercase() }
+          }
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          systemChips.forEach { sys ->
+            FilterChip(
+              selected = businessSystem.equals(sys, ignoreCase = true),
+              onClick = { businessSystem = sys },
+              label = { Text(sys) },
+            )
           }
         }
         DropdownSelectorField(

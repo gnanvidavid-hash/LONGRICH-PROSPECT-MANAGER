@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -46,6 +48,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -347,7 +350,7 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text("Code PIN (5 chiffres)", style = MaterialTheme.typography.titleSmall)
+            Text("Code PIN (4 à 6 chiffres)", style = MaterialTheme.typography.titleSmall)
             StatusPill(
               text = if (uiState.hasPin) "PIN actif" else "Non configuré",
               containerColor =
@@ -357,6 +360,11 @@ fun SettingsScreen(
                 if (uiState.hasPin) StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
+          Text(
+            text = "Saisie numérique locale de 4 à 6 chiffres (distinct d'un code de vérification e-mail).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
 
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -364,15 +372,15 @@ fun SettingsScreen(
           ) {
             OutlinedTextField(
               value = newPin,
-              onValueChange = { newPin = it.filter { ch -> ch.isDigit() }.take(5) },
-              label = { Text("Nouveau PIN") },
+              onValueChange = { newPin = it.filter { ch -> ch.isDigit() }.take(6) },
+              label = { Text("Nouveau PIN (4-6)") },
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
               singleLine = true,
               modifier = Modifier.weight(1f).testTag("settings_pin_new_input"),
             )
             OutlinedTextField(
               value = confirmPin,
-              onValueChange = { confirmPin = it.filter { ch -> ch.isDigit() }.take(5) },
+              onValueChange = { confirmPin = it.filter { ch -> ch.isDigit() }.take(6) },
               label = { Text("Confirmer") },
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
               singleLine = true,
@@ -390,6 +398,7 @@ fun SettingsScreen(
                 newPin = ""
                 confirmPin = ""
               },
+              enabled = newPin.length in 4..6 && newPin == confirmPin,
               modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("settings_save_pin_btn"),
             ) {
               Text("Enregistrer PIN", maxLines = 1)
@@ -422,15 +431,29 @@ fun SettingsScreen(
         SettingsSectionCard(
           title = "Synchronisation des données",
           icon = Icons.Filled.CloudSync,
+          trailing = {
+            StatusPill(
+              text = if (uiState.isOnline) "En ligne" else "Hors connexion",
+              containerColor =
+                if (uiState.isOnline) StatusSuccess.copy(alpha = 0.14f)
+                else StatusWarning.copy(alpha = 0.16f),
+              contentColor = if (uiState.isOnline) StatusSuccess else StatusWarning,
+            )
+          },
         ) {
           Text(
-            text = uiState.cloudSyncStatus ?: "Synchronisation automatique active",
+            text =
+              if (!uiState.isOnline) {
+                "Mode hors ligne actif : vos prospects, ventes et relances restent disponibles et seront synchronisés dès le retour du réseau."
+              } else {
+                uiState.cloudSyncStatus ?: "Synchronisation automatique active"
+              },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           Button(
             onClick = onSyncNow,
-            enabled = !uiState.isSyncingCloud,
+            enabled = !uiState.isSyncingCloud && uiState.isOnline,
             modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("settings_sync_now_btn"),
           ) {
             if (uiState.isSyncingCloud) {
@@ -444,7 +467,7 @@ fun SettingsScreen(
             } else {
               Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(modifier = Modifier.width(8.dp))
-              Text("Synchroniser maintenant")
+              Text(if (uiState.isOnline) "Synchroniser maintenant" else "En attente de réseau")
             }
           }
         }
@@ -728,7 +751,7 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
             Image(
-              painter = painterResource(id = R.drawable.img_prospect_logo_1796762938895),
+              painter = painterResource(id = R.drawable.img_prospect_manager_logo),
               contentDescription = "Logo Prospect Manager",
               contentScale = ContentScale.Crop,
               modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)),
@@ -752,18 +775,39 @@ fun SettingsScreen(
   }
 
   if (showAddSystemDialog) {
+    val sectorPresets =
+      listOf("Longrich", "Tasly", "NOE", "Commerce", "Immobilier", "Assurance", "Services", "Formation")
     AlertDialog(
       onDismissRequest = { showAddSystemDialog = false },
       title = { Text("Nouveau système commercial") },
       text = {
-        OutlinedTextField(
-          value = newSystemInput,
-          onValueChange = { newSystemInput = it },
-          label = { Text("Nom de l'entreprise ou du secteur") },
-          placeholder = { Text("Ex : Longrich, Tasly, NOE, Immobilier...") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth().testTag("settings_system_input"),
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          OutlinedTextField(
+            value = newSystemInput,
+            onValueChange = { newSystemInput = it },
+            label = { Text("Nom de l'entreprise ou du secteur") },
+            placeholder = { Text("Ex : Longrich, Tasly, Immobilier...") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("settings_system_input"),
+          )
+          Text(
+            text = "Suggestions multi-secteurs :",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            sectorPresets.forEach { preset ->
+              FilterChip(
+                selected = newSystemInput.equals(preset, ignoreCase = true),
+                onClick = { newSystemInput = preset },
+                label = { Text(preset, style = MaterialTheme.typography.labelSmall) },
+              )
+            }
+          }
+        }
       },
       confirmButton = {
         Button(

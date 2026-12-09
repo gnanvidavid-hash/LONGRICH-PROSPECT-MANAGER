@@ -17,6 +17,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.PreferencesStore
 import com.example.data.repository.BusinessDataSource
 import com.example.data.repository.LocalBusinessRepository
+import com.example.data.repository.PinVerifyResult
 import com.example.model.ActivityLog
 import com.example.model.AppSettings
 import com.example.model.Client
@@ -39,6 +40,7 @@ import com.example.util.BusinessCalculations
 import com.example.util.CommercialReport
 import com.example.util.DashboardKpis
 import com.example.util.DuplicateGroup
+import com.example.util.NetworkMonitor
 import com.example.util.WalletSummary
 import com.example.util.verifyAppCheckToken
 import com.google.firebase.auth.FirebaseAuth
@@ -47,6 +49,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,6 +78,7 @@ data class MainUiState(
   val needsCountryOnboarding: Boolean = false,
   val hasPin: Boolean = false,
   val isPinLocked: Boolean = false,
+  val isOnline: Boolean = true,
   val isSyncingCloud: Boolean = false,
   val cloudSyncStatus: String? = null,
   val adminUsers: List<UserProfile> = emptyList(),
@@ -151,11 +155,24 @@ class MainViewModel(
   }
 
   private var aiJob: Job? = null
+  private var lockoutCountdownJob: Job? = null
   private val _aiState = MutableStateFlow<AiAssistantUiState>(AiAssistantUiState.Idle)
   val aiState: StateFlow<AiAssistantUiState> = _aiState.asStateFlow()
 
   private val _pinError = MutableStateFlow<String?>(null)
   val pinError: StateFlow<String?> = _pinError.asStateFlow()
+
+  private val _pinLockoutSeconds = MutableStateFlow(0L)
+  val pinLockoutSeconds: StateFlow<Long> = _pinLockoutSeconds.asStateFlow()
+
+  private val _focusProspectSearchSignal = MutableStateFlow(0)
+  val focusProspectSearchSignal: StateFlow<Int> = _focusProspectSearchSignal.asStateFlow()
+
+  private val _openAddFollowUpSignal = MutableStateFlow(0)
+  val openAddFollowUpSignal: StateFlow<Int> = _openAddFollowUpSignal.asStateFlow()
+
+  private val _openReportsSignal = MutableStateFlow(0)
+  val openReportsSignal: StateFlow<Int> = _openReportsSignal.asStateFlow()
 
   private val _onboardingError = MutableStateFlow<String?>(null)
   val onboardingError: StateFlow<String?> = _onboardingError.asStateFlow()
@@ -175,6 +192,14 @@ class MainViewModel(
   private val _events = MutableSharedFlow<UiEvent>()
   val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
+  private val isOnlineFlow: StateFlow<Boolean> =
+    NetworkMonitor.observeIsOnline(appContext)
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = NetworkMonitor.isCurrentlyOnline(appContext),
+      )
+
   @Volatile private var lastActivityMillis: Long = System.currentTimeMillis()
   @Volatile private var initialCloudSyncStarted = false
   @Volatile private var primaryAdminSyncAttempted = false
@@ -185,6 +210,10 @@ class MainViewModel(
         try {
           if (repository.hasPinForUser(currentUserId).first()) {
             repository.setAppLocked(true)
+            val remaining = repository.getPinLockoutRemainingSeconds(currentUserId)
+            if (remaining > 0L) {
+              startPinLockoutCountdown(remaining)
+            }
           }
         } finally {
           _isInitializingPinLock.value = false
@@ -228,6 +257,7 @@ class MainViewModel(
     val adminUsersRes: Result<List<UserProfile>>,
     val emailVerifiedOverride: Boolean?,
     val isInitializingPinLock: Boolean = false,
+    val isOnline: Boolean = true,
   )
 
   private val accountMetaFlow =
@@ -254,6 +284,9 @@ class MainViewModel(
       }
       .combine(_isInitializingPinLock) { base, initializingPin ->
         base.copy(isInitializingPinLock = initializingPin)
+      }
+      .combine(isOnlineFlow) { base, online ->
+        base.copy(isOnline = online)
       }
 
   private data class CoreConfig(
@@ -404,6 +437,7 @@ class MainViewModel(
         needsCountryOnboarding = needsOnboarding,
         hasPin = meta.hasPin,
         isPinLocked = meta.isPinLocked && meta.hasPin,
+        isOnline = meta.isOnline,
         isSyncingCloud = meta.isSyncing,
         cloudSyncStatus = meta.syncStatus,
         adminUsers = meta.adminUsersRes.getOrElse { emptyList() },
@@ -595,6 +629,18 @@ class MainViewModel(
     _onboardingError.value = null
   }
 
+  fun triggerProspectSearchFocus() {
+    _focusProspectSearchSignal.value += 1
+  }
+
+  fun triggerOpenAddFollowUp() {
+    _openAddFollowUpSignal.value += 1
+  }
+
+  fun triggerOpenReports() {
+    _openReportsSignal.value += 1
+  }
+
   fun clearPinError() {
     _pinError.value = null
   }
@@ -624,39 +670,70 @@ class MainViewModel(
       viewModelScope.launch {
         _events.emit(
           UiEvent.ShowMessage(
-            "Configurez un code PIN à 5 chiffres dans Paramètres > Sécurité du compte pour verrouiller l'application."
+            "Configurez un code PIN (4 à 6 chiffres) dans Paramètres > Sécurité du compte pour verrouiller l'application."
           )
         )
       }
       return
     }
     viewModelScope.launch {
+      val remaining = repository.getPinLockoutRemainingSeconds(currentUserId)
+      if (remaining > 0L) {
+        startPinLockoutCountdown(remaining)
+      }
       repository.setAppLocked(true)
     }
   }
 
+  private fun startPinLockoutCountdown(initialSeconds: Long) {
+    lockoutCountdownJob?.cancel()
+    _pinLockoutSeconds.value = initialSeconds
+    lockoutCountdownJob =
+      viewModelScope.launch {
+        var remaining = initialSeconds
+        while (remaining > 0L) {
+          _pinError.value = "Trop de tentatives incorrectes. Patientez ${remaining}s."
+          delay(1_000L)
+          remaining--
+          _pinLockoutSeconds.value = remaining
+        }
+        _pinError.value = null
+      }
+  }
+
   fun unlockWithPin(pin: String) {
-    if (pin.length != 5 || !pin.all { it.isDigit() }) {
-      _pinError.value = "Saisissez votre code PIN à 5 chiffres."
+    if (_pinLockoutSeconds.value > 0L) {
+      _pinError.value = "Patientez ${_pinLockoutSeconds.value}s avant de réessayer."
+      return
+    }
+    if (pin.length !in 4..6 || !pin.all { it.isDigit() }) {
+      _pinError.value = "Saisissez votre code PIN de 4 à 6 chiffres."
       return
     }
     viewModelScope.launch {
-      val ok = repository.verifyPinForUser(currentUserId, pin)
-      if (ok) {
-        lastActivityMillis = System.currentTimeMillis()
-        _pinError.value = null
-        repository.setAppLocked(false)
-      } else {
-        _pinError.value = "Code PIN incorrect."
+      when (val result = repository.verifyPinWithProtection(currentUserId, pin)) {
+        is PinVerifyResult.Success -> {
+          lockoutCountdownJob?.cancel()
+          _pinLockoutSeconds.value = 0L
+          lastActivityMillis = System.currentTimeMillis()
+          _pinError.value = null
+          repository.setAppLocked(false)
+        }
+        is PinVerifyResult.Invalid -> {
+          _pinError.value = result.message
+        }
+        is PinVerifyResult.LockedOut -> {
+          startPinLockoutCountdown(result.remainingSeconds)
+        }
       }
     }
   }
 
   fun setupOrChangePin(newPin: String, confirmPin: String) {
-    if (newPin.length != 5 || !newPin.all { it.isDigit() }) {
+    if (newPin.length !in 4..6 || !newPin.all { it.isDigit() }) {
       viewModelScope.launch {
         _events.emit(
-          UiEvent.ShowMessage("Le code PIN doit contenir exactement 5 chiffres.", isError = true)
+          UiEvent.ShowMessage("Le code PIN doit contenir entre 4 et 6 chiffres.", isError = true)
         )
       }
       return
@@ -671,12 +748,18 @@ class MainViewModel(
     }
     viewModelScope.launch {
       repository.setPinForUser(currentUserId, newPin)
-      _events.emit(UiEvent.ShowMessage("Code PIN à 5 chiffres enregistré."))
+      lockoutCountdownJob?.cancel()
+      _pinLockoutSeconds.value = 0L
+      _pinError.value = null
+      _events.emit(UiEvent.ShowMessage("Code PIN (${newPin.length} chiffres) enregistré."))
     }
   }
 
   fun disablePin() {
     viewModelScope.launch {
+      lockoutCountdownJob?.cancel()
+      _pinLockoutSeconds.value = 0L
+      _pinError.value = null
       repository.clearPinForUser(currentUserId)
       _events.emit(UiEvent.ShowMessage("Code PIN désactivé."))
     }

@@ -84,11 +84,18 @@ fun AiAssistantScreen(
   uiState: MainUiState,
   aiState: AiAssistantUiState,
   initialTab: Int = 0,
+  openReportsSignal: Int = 0,
   onGenerateAi: (AiRequest) -> Unit,
   onCreateFollowUp: (FollowUp) -> Unit,
   onNotifyMessage: (String) -> Unit,
 ) {
   var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+
+  LaunchedEffect(openReportsSignal) {
+    if (openReportsSignal > 0) {
+      selectedTab = 1
+    }
+  }
 
   Column(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {

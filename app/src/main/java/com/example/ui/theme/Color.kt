@@ -60,9 +60,16 @@ val DarkOnError = Color(0xFF690005)
 val DarkErrorContainer = Color(0xFF93000A)
 val DarkOnErrorContainer = Color(0xFFFFDAD6)
 
+// Brand accent & splash gradient tokens
+val NavySplashDeep = Color(0xFF081B38)
+val NavyBrand = Color(0xFF0C2953)
+val RoyalAccent = Color(0xFF2563EB)
+val SkyAccent = Color(0xFF38BDF8)
+
 // Semantic status tokens
 val StatusSuccess = Color(0xFF15803D)
 val StatusWarning = Color(0xFFD97706)
 val StatusInfo = Color(0xFF1D4ED8)
 val StatusDanger = Color(0xFFDC2626)
 val WhatsAppGreen = Color(0xFF1DAA61)
+

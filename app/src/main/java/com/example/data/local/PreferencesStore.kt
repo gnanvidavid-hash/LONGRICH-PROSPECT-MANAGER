@@ -55,6 +55,15 @@ class PreferencesStore(private val context: Context) {
   private data class PinLockEntry(
     val hash: String,
     val salt: String,
+    val failedAttempts: Int = 0,
+    val lockedUntilMillis: Long = 0L,
+  )
+
+  data class PinLockSnapshot(
+    val hash: String,
+    val salt: String,
+    val failedAttempts: Int,
+    val lockedUntilMillis: Long,
   )
 
   private fun decodeSettings(prefs: Preferences): AppSettings =
@@ -351,7 +360,7 @@ class PreferencesStore(private val context: Context) {
     if (uid.isBlank()) return
     context.dataStore.edit { prefs ->
       val updated = readPinLocksInternal(prefs).toMutableMap()
-      updated[uid] = PinLockEntry(hash = hash, salt = salt)
+      updated[uid] = PinLockEntry(hash = hash, salt = salt, failedAttempts = 0, lockedUntilMillis = 0L)
       prefs[Keys.PIN_LOCKS_JSON] = json.encodeToString(updated)
     }
   }
@@ -361,6 +370,62 @@ class PreferencesStore(private val context: Context) {
     val prefs = context.dataStore.data.first()
     val entry = readPinLocksInternal(prefs)[uid] ?: return null
     return entry.hash to entry.salt
+  }
+
+  suspend fun getPinLockSnapshotOnce(uid: String): PinLockSnapshot? {
+    if (uid.isBlank()) return null
+    val prefs = context.dataStore.data.first()
+    val entry = readPinLocksInternal(prefs)[uid] ?: return null
+    return PinLockSnapshot(
+      hash = entry.hash,
+      salt = entry.salt,
+      failedAttempts = entry.failedAttempts,
+      lockedUntilMillis = entry.lockedUntilMillis,
+    )
+  }
+
+  suspend fun recordPinAttemptFailure(uid: String, nowMillis: Long): PinLockSnapshot? {
+    if (uid.isBlank()) return null
+    var result: PinLockSnapshot? = null
+    context.dataStore.edit { prefs ->
+      val updated = readPinLocksInternal(prefs).toMutableMap()
+      val current = updated[uid] ?: return@edit
+      val nextAttempts = current.failedAttempts + 1
+      val lockDurationMs =
+        when {
+          nextAttempts >= 8 -> 60_000L
+          nextAttempts >= MAX_PIN_ATTEMPTS_BEFORE_LOCKOUT -> 30_000L
+          else -> 0L
+        }
+      val nextLockedUntil = if (lockDurationMs > 0L) nowMillis + lockDurationMs else 0L
+      val nextEntry =
+        current.copy(
+          failedAttempts = nextAttempts,
+          lockedUntilMillis = nextLockedUntil,
+        )
+      updated[uid] = nextEntry
+      prefs[Keys.PIN_LOCKS_JSON] = json.encodeToString(updated)
+      result =
+        PinLockSnapshot(
+          hash = nextEntry.hash,
+          salt = nextEntry.salt,
+          failedAttempts = nextEntry.failedAttempts,
+          lockedUntilMillis = nextEntry.lockedUntilMillis,
+        )
+    }
+    return result
+  }
+
+  suspend fun resetPinFailures(uid: String) {
+    if (uid.isBlank()) return
+    context.dataStore.edit { prefs ->
+      val updated = readPinLocksInternal(prefs).toMutableMap()
+      val current = updated[uid] ?: return@edit
+      if (current.failedAttempts != 0 || current.lockedUntilMillis != 0L) {
+        updated[uid] = current.copy(failedAttempts = 0, lockedUntilMillis = 0L)
+        prefs[Keys.PIN_LOCKS_JSON] = json.encodeToString(updated)
+      }
+    }
   }
 
   suspend fun clearPinForUid(uid: String) {
@@ -449,6 +514,7 @@ class PreferencesStore(private val context: Context) {
 
   companion object {
     const val LEGACY_USER_ID = "legacy_owner"
+    const val MAX_PIN_ATTEMPTS_BEFORE_LOCKOUT = 5
 
     fun defaultCountries(): List<String> =
       listOf(
